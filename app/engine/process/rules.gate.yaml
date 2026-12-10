@@ -1,0 +1,130 @@
+version: 1
+valve_type: gate
+review_status: draft
+reviewed_by: null
+stages:
+  - id: body
+    name: 阀体/阀盖
+    applies_to: ["BODY", "BONNET"]
+    by_material:
+      WCB:
+        operations:
+          - 铸造
+          - 正火/退火（按材料规范）
+          - 抛丸
+          - 粗加工
+          - 精加工
+          - 密封面加工/硬化
+          - 研磨
+        equipment:
+          - 铸造线
+          - 热处理炉
+          - 抛丸机
+          - 加工中心
+          - 研磨机
+        controls:
+          - 铸件裂纹/缩孔/夹砂
+          - 法兰面平行度
+          - 阀座孔同轴度
+        inspections:
+          - 尺寸
+          - 外观
+          - 壳体压力试验
+      F91:
+        operations:
+          - 锻造/铸造
+          - 正火 + 回火
+          - 粗加工
+          - 精加工
+          - 密封面加工/硬化
+          - 研磨
+        equipment:
+          - 锻造线
+          - 热处理炉
+          - 加工中心
+          - 研磨机
+        controls:
+          - 材料追溯
+          - 热处理曲线
+          - 阀座孔同轴度
+        inspections:
+          - 尺寸
+          - 硬度
+          - 无损检测
+  - id: gate
+    name: 闸板
+    applies_to: ["GATE", "WEDGE"]
+    by_material:
+      "410/13Cr":
+        operations:
+          - 锻造/铸造
+          - 热处理
+          - 机加工
+          - 密封面研磨
+        equipment:
+          - 锻造线
+          - 热处理炉
+          - 加工中心
+          - 研磨机
+        controls:
+          - 密封面硬度
+          - 平面度
+        inspections:
+          - 尺寸
+          - 密封面着色
+  - id: stem
+    name: 阀杆
+    applies_to: ["STEM"]
+    by_material:
+      "2Cr13":
+        operations:
+          - 棒料
+          - 调质
+          - 车削
+          - 螺纹
+          - 表面处理（镀铬/氮化，按设计）
+          - 校直
+        equipment:
+          - 车床
+          - 热处理炉
+          - 螺纹加工机
+        controls:
+          - 直线度
+          - 螺纹精度
+          - 表面硬度
+        inspections:
+          - 尺寸
+          - 表面处理
+  - id: seat
+    name: 阀座
+    applies_to: ["SEAT", "DISC"]
+    by_material:
+      "410/13Cr":
+        operations:
+          - 锻造/铸造
+          - 热处理
+          - 机加工
+          - 密封面研磨
+        equipment:
+          - 锻造线
+          - 热处理炉
+          - 加工中心
+          - 研磨机
+        controls:
+          - 密封面硬度
+          - 同轴度
+        inspections:
+          - 尺寸
+          - 密封面着色
+  - id: assembly
+    name: 装配与试验
+    operations:
+      - 清洗
+      - 装闸板/阀杆
+      - 装填料/垫片/阀盖
+      - 螺栓紧固
+      - 开关试验
+      - 壳体/密封试验
+      - 涂装
+      - 包装
+    test_standard: GB/T 13927
