@@ -58,6 +58,16 @@ class RunService:
         try:
             result = graph.invoke(state, config)
         except Exception as exc:
+            self.store.append_event(
+                run_id,
+                job_id,
+                {
+                    "seq": 1,
+                    "type": "failed",
+                    "stage": run["kind"],
+                    "title": str(exc),
+                },
+            )
             self.store.update_run(
                 run_id, status="failed", error=str(exc), finished_at=_now()
             )

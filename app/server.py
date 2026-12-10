@@ -3,11 +3,13 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import threading
 from dataclasses import asdict
 from pathlib import Path
 
 from fastapi import Body, FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import StreamingResponse
+from fastapi.staticfiles import StaticFiles
 from langgraph.types import Command
 from pydantic import ValidationError
 
@@ -83,6 +85,33 @@ def get_result(job_id: str):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+@app.post("/api/jobs/{job_id}/runs")
+def start_run(job_id: str, payload: dict = Body(...)) -> dict:
+    job = store.get(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="job not found")
+    run_id = runs.enqueue(
+        job_id, payload.get("kind", "cfd"), payload.get("params", {})
+    )
+
+    def _run() -> None:
+        try:
+            runs.run_once(run_id)
+        except Exception:
+            pass
+
+    threading.Thread(target=_run, daemon=True).start()
+    return {"run_id": run_id}
+
+
+@app.post("/api/jobs/{job_id}/plots")
+def request_plot(job_id: str, payload: dict = Body(...)) -> dict:
+    job = store.get(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="job not found")
+    return {"status": "accepted", "request": payload.get("request", "")}
+
+
 @app.get("/api/jobs/{job_id}/events")
 def get_events(job_id: str, after: int = 0, stream: bool = False):
     events = store.list_events_for_job(job_id, after)
@@ -148,3 +177,10 @@ def confirm_process(job_id: str, payload: dict = Body(...)) -> dict:
         )
 
     return {"review": review}
+
+
+app.mount(
+    "/",
+    StaticFiles(directory=Path(__file__).parent / "web", html=True),
+    name="web",
+)

@@ -2,6 +2,7 @@
   'use strict';
 
   const D = window.VM_DATA;
+  const API = () => window.VM_API || null;
   const $ = (sel, root = document) => root.querySelector(sel);
   const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
 
@@ -277,7 +278,63 @@
     return p;
   }
 
-  function computeCfd(params) {
+  function apiParams(p) {
+    const area = Math.PI * ((p.dn / 1000) ** 2) / 4;
+    return {
+      flow_m3h: p.flow,
+      inlet_velocity_m_s: (p.flow / 3600) / area,
+      outlet_pressure_mpa: p.outletPressure,
+      outlet_pressure_kpa_abs: p.outletPressure * 1000 + 101.325,
+      allowable_dp_kpa: p.dpAllow,
+      max_velocity_m_s: p.vmaxAllow,
+      min_pressure_margin_kpa: p.pMargin,
+      opening_pct: p.opening,
+      mesh_level: p.mesh,
+      temperature_c: p.temp,
+      dn: p.dn,
+      pn: p.pn
+    };
+  }
+
+  function buildAnalyzePayload(job) {
+    const p = normalizeParams(job, baseParams(job));
+    const area = Math.PI * ((p.dn / 1000) ** 2) / 4;
+    const velocity = (p.flow / 3600) / area;
+    const nominal = value => {
+      const match = String(value || '').match(/[\d.]+/);
+      return match ? Number(match[0]) : 1;
+    };
+    return {
+      drawing_data: {
+        drawing_no: D.SAMPLE.meta.drawingNo,
+        title: D.SAMPLE.meta.title,
+        valve: {
+          type: 'gate', dn: p.dn, pn: p.pn, face_to_face_mm: 280,
+          opening_pct: p.opening, body_material: 'WCB', trim_material: '13Cr',
+          end_connection: 'RF', operator: 'handwheel'
+        },
+        bom: D.SAMPLE.bom.map(b => ({
+          item: b.no, part_no: b.code, description: b.name,
+          material: b.material, qty: b.qty
+        })),
+        dimensions: D.SAMPLE.dimensions.map(d => ({
+          name: d.code, nominal_mm: nominal(d.value), tolerance: d.value
+        })),
+        notes: D.SAMPLE.notes.slice()
+      },
+      conditions: {
+        fluid: 'water', temperature_c: p.temp, inlet_type: 'velocity',
+        inlet_velocity_m_s: velocity,
+        outlet_pressure_kpa_abs: p.outletPressure * 1000 + 101.325,
+        allowable_dp_kpa: p.dpAllow, max_velocity_m_s: p.vmaxAllow,
+        min_pressure_margin_kpa: p.pMargin,
+        upstream_length_d: 5, downstream_length_d: 10, mesh_level: p.mesh
+      },
+      process: {}
+    };
+  }
+
+  function mockCfd(params) {
     const p = params;
     const mesh = D.MESH[p.mesh] || D.MESH.medium;
     const area = Math.PI * ((p.dn / 1000) ** 2) / 4;
@@ -409,7 +466,9 @@
       report: null,
       params: null,
       runs: [],
-      awaitingCfd: false
+      awaitingCfd: false,
+      apiId: null,
+      apiError: null
     };
     state.jobs.push(job);
     return job;
@@ -898,6 +957,11 @@
   function startDrawingFlow(job, drawing, text) {
     if (anyRunningRun()) { toast('有一个分析正在运行，先停止它'); return; }
     job.drawing = drawing;
+    if (API() && drawing.file) {
+      API().createJob(drawing.file, buildAnalyzePayload(job))
+        .then(res => { job.apiId = res.job_id; })
+        .catch(err => { job.apiError = err.message; });
+    }
     job.status = 'reading';
     job.updatedAt = Date.now();
     addUser(job, text || '分析这张图纸。', drawing);
@@ -972,8 +1036,12 @@
     job.awaitingCfd = false;
     job.status = 'running';
     job.updatedAt = Date.now();
+    if (API() && job.apiId) {
+      startApiRun(job, p, 'cfd', 'full', D.STAGES.filter(s => ['geometry', 'mesh', 'solve', 'post', 'report'].includes(s.id)), false);
+      return;
+    }
     const stages = D.STAGES.filter(s => ['geometry', 'mesh', 'solve', 'post', 'report'].includes(s.id));
-    const cfd = computeCfd(p);
+    const cfd = mockCfd(p);
     const run = createRun(job, 'full', stages, { params: p, cfd });
     addAssistant(job, `开始水力校核。工况：${paramSentence(p)}。`, [{ type: 'run', runId: run.id }]);
     renderChat({ force: true });
@@ -994,8 +1062,12 @@
     job.params = p;
     job.status = 'running';
     job.updatedAt = Date.now();
+    if (API() && job.apiId) {
+      startApiRun(job, p, 'rerun', 'rerun', D.STAGES.filter(s => ['geometry', 'mesh', 'solve', 'post'].includes(s.id)), true);
+      return;
+    }
     const stages = D.STAGES.filter(s => ['geometry', 'mesh', 'solve', 'post'].includes(s.id));
-    const cfd = computeCfd(p);
+    const cfd = mockCfd(p);
     const run = createRun(job, 'rerun', stages, { params: p, cfd });
     addAssistant(job, `只重算 CFD，复用图纸与工艺。开度 ${num(p.opening, 0)}%，入口 ${num(p.flow, 1)} m³/h。`, [{ type: 'run', runId: run.id }]);
     renderChat({ force: true });
@@ -1007,6 +1079,104 @@
       onDone: (r) => finishRerun(job, r),
       onCancelled: (r) => finishRunCancelled(job, r)
     });
+  }
+
+  function startApiRun(job, p, kind, runKind, stages, rerun) {
+    const run = createRun(job, runKind, stages, { params: p, cfd: null });
+    const text = rerun
+      ? `只重算 CFD，复用图纸与工艺。开度 ${num(p.opening, 0)}%，入口 ${num(p.flow, 1)} m³/h。`
+      : `开始水力校核。工况：${paramSentence(p)}。`;
+    addAssistant(job, text, [{ type: 'run', runId: run.id }]);
+    renderChat({ force: true });
+    renderSidebar();
+    refreshComposer();
+    if (state.artifactOpen) renderArtifact(true);
+    API().startRun(job.apiId, kind, apiParams(p))
+      .then(res => {
+        run.id = res.run_id || run.id;
+        return pollApiRun(job, run, rerun);
+      })
+      .catch(err => {
+        run.state = 'failed';
+        run.finishedAt = Date.now();
+        pushLog(run, `API 失败：${err.message}`);
+        refreshRunCard(run);
+        toast(`API 调用失败：${err.message}`);
+      });
+  }
+
+  function normalizeApiCfd(cfd, fallbackParams) {
+    const verdict = cfd.verdict || {};
+    const state = verdict.state ||
+      (verdict.feasible === true ? 'feasible' : verdict.feasible === false ? 'infeasible' : 'inconclusive');
+    const feasible = state === 'feasible' ? true : state === 'infeasible' ? false : null;
+    const reasons = verdict.failures || verdict.reasons || [];
+    return {
+      ...cfd,
+      status: 'ok',
+      params: cfd.params || fallbackParams,
+      metrics: cfd.metrics || {},
+      checks: cfd.checks || reasons.map(text => ({ ok: feasible === true, text })),
+      verdict: {
+        ...verdict,
+        feasible,
+        state,
+        label: verdict.label || (feasible === true ? '水力可行' : feasible === false ? '水力超限' : '不确定/未收敛'),
+        failures: reasons
+      }
+    };
+  }
+
+  async function pollApiRun(job, run, rerun) {
+    let after = 0;
+    while (true) {
+      const events = await API().getEvents(job.apiId, after);
+      events.forEach(ev => {
+        after = Math.max(after, ev.seq || 0);
+        if (ev.title) pushLog(run, ev.title);
+        run.trace.push({ type: ev.type || 'log', text: ev.title || ev.stage || '', at: ev.at });
+        if (ev.type === 'progress') run.progress = 100;
+        const stage = String(ev.stage || '').toLowerCase()
+          .replace('case_user', 'solve')
+          .replace('solve_user', 'solve');
+        if (run.stageStates[stage]) {
+          run.stageStates[stage] = ev.type === 'done' ? 'done' : 'active';
+        }
+      });
+      refreshRunCard(run);
+      const terminal = events.find(e => ['done', 'failed', 'cancelled'].includes(e.type));
+      if (terminal) {
+        run.state = terminal.type === 'done' ? 'done'
+          : terminal.type === 'cancelled' ? 'cancelled' : 'failed';
+        run.finishedAt = Date.now();
+        if (terminal.type === 'done') {
+          const result = await API().getResult(job.apiId);
+          const cfd = normalizeApiCfd(result.cfd || result, run.ctx.params);
+          run.ctx.cfd = cfd;
+          job.report = result;
+          job.report.cfd = cfd;
+          job.report.trace = run.trace;
+          job.report.log = run.log.map(item => item.text);
+          job.status = 'done';
+          job.updatedAt = Date.now();
+          postResult(job, run, rerun);
+          renderChat();
+          renderSidebar();
+          refreshTopbar();
+          refreshComposer();
+          if (state.artifactOpen) renderArtifact(true);
+        } else {
+          job.status = terminal.type === 'failed' ? 'failed' : 'cancelled';
+          job.updatedAt = Date.now();
+          pushLog(run, terminal.type === 'failed' ? 'CFD 运行失败' : 'CFD 已取消');
+          renderChat();
+          renderSidebar();
+          refreshComposer();
+        }
+        return;
+      }
+      await new Promise(resolve => setTimeout(resolve, 900));
+    }
   }
 
   function finishAnalysis(job, run) {
@@ -1125,7 +1295,7 @@
         </div>
         <form data-form="conditions" data-msg="${msg.id}">
           <div class="toolform__grid">
-            <div class="field"><label for="cf-fluid-${msg.id}">介质</label><div class="selectwrap"><select id="cf-fluid-${msg.id}" name="fluid">${Object.entries(D.FLUIDS).map(([k, f]) => `<option value="${k}" ${v.fluid === k ? 'selected' : ''}>${esc(f.label)}</option>`).join('')}</select>${svg('chevron', 'selectwrap__icon')}</div></div>
+            <div class="field"><label for="cf-fluid-${msg.id}">介质</label><div class="selectwrap"><select id="cf-fluid-${msg.id}" name="fluid">${Object.entries(D.FLUIDS).filter(([k]) => k === 'water').map(([k, f]) => `<option value="${k}" ${v.fluid === k ? 'selected' : ''}>${esc(f.label)}</option>`).join('')}</select>${svg('chevron', 'selectwrap__icon')}</div></div>
             <div class="field"><label for="cf-temp-${msg.id}">温度</label><div class="inputwrap"><input class="input" id="cf-temp-${msg.id}" type="number" name="temp" min="-20" max="350" step="1" value="${v.temp}"><span>°C</span></div></div>
             <div class="field"><label for="cf-flow-${msg.id}">入口流量</label><div class="inputwrap"><input class="input" id="cf-flow-${msg.id}" type="number" name="flow" min="0.1" step="0.1" value="${v.flow}" required><span>m³/h</span></div></div>
             <div class="field"><label for="cf-out-${msg.id}">出口压力</label><div class="inputwrap"><input class="input" id="cf-out-${msg.id}" type="number" name="outlet" min="0.01" max="10" step="0.01" value="${v.outletPressure}" required><span>MPa</span></div></div>
@@ -1317,7 +1487,7 @@
       return;
     }
     const p = { ...(job.params || baseParams(job)), opening };
-    const est = computeCfd(p);
+    const est = mockCfd(p);
     const m = est.metrics;
     const rows = [
       ['压降 ΔP', `${num(m.deltaP, 1)} kPa`, `${num(job.report.cfd.metrics.deltaP, 1)} kPa`],
@@ -1916,20 +2086,27 @@
     if (!cfd || cfd.status !== 'ok') {
       return `${runningNote}<div class="emptycard"><span class="emptycard__icon">${svg('gauge')}</span><h3>还没有水力结果</h3><p>在对话里说“算一下水力性能”，我会先给一组推荐工况；也可以直接指定流量、出口压力和开度。</p><div class="cfdactions cfdactions--center"><button type="button" class="btn btn--primary" data-act="start-default">按推荐工况开始</button><button type="button" class="btn" data-act="custom-cfd">自定义工况</button></div></div>`;
     }
-    const m = cfd.metrics;
-    const p = cfd.params;
-    const v = cfd.verdict;
-    const checks = cfd.checks;
-    const images = cfd.images;
+    const m = cfd.metrics || {};
+    const p = cfd.params || baseParams(job);
+    const v = cfd.verdict || {};
+    const verdictState = v.state ||
+      (v.feasible === true ? 'feasible' : v.feasible === false ? 'infeasible' : 'inconclusive');
+    const feasible = verdictState === 'feasible';
+    const inconclusive = verdictState === 'inconclusive';
+    const verdictLabel = v.label ||
+      (feasible ? '水力可行' : inconclusive ? '不确定/未收敛' : '水力超限');
+    const failures = v.failures || v.reasons || [];
+    const checks = cfd.checks || failures.map(text => ({ ok: false, text }));
+    const images = cfd.images || {};
     const processConfirmed = processCounts(job).review.status === 'confirmed';
     return `${runningNote}
-      <div class="verdict verdict--${v.feasible ? 'good' : 'bad'}">
-        <span class="verdict__icon">${svg(v.feasible ? 'check-circle' : 'alert')}</span>
+      <div class="verdict verdict--${feasible ? 'good' : inconclusive ? 'warn' : 'bad'}">
+        <span class="verdict__icon">${svg(feasible ? 'check-circle' : inconclusive ? 'refresh' : 'alert')}</span>
         <div class="verdict__body">
-          <div class="verdict__title">${esc(v.label)}<span class="chip ${v.feasible ? 'chip--good' : 'chip--bad'}">${v.feasible ? '4 / 4 通过' : `${v.failures.length} 项超限`}</span></div>
-          <p>${v.feasible ? `压降、流速、最低压力与汽蚀指数均在阈值内。` : esc(v.failures.join('；'))}</p>
+          <div class="verdict__title">${esc(verdictLabel)}<span class="chip ${feasible ? 'chip--good' : inconclusive ? 'chip--warn' : 'chip--bad'}">${feasible ? '判据通过' : inconclusive ? '未收敛' : `${failures.length} 项超限`}</span></div>
+          <p>${feasible ? '压降、流速与最低压力均在阈值内；σ 仅作参考。' : inconclusive ? '求解未收敛，本次结果不能判定可行；请检查网格/迭代或调整工况。' : esc(failures.join('；'))}</p>
           <div class="verdict__checks">${checks.map(c => `<span class="vcheck vcheck--${c.ok ? 'ok' : 'fail'}">${svg(c.ok ? 'check-circle' : 'xcircle')}${esc(c.text)}</span>`).join('')}</div>
-          <div class="verdict__note"><strong>${v.feasible ? '水力可行 ≠ 制造可行。' : '水力超限，需调整工况。'}</strong>${processConfirmed ? '工艺路线已人工确认' : '工艺路线仍需人工确认'}；CFD 不替代型式试验。</div>
+          <div class="verdict__note"><strong>${feasible ? '水力可行 ≠ 制造可行。' : inconclusive ? '结论不确定，不能作为放行依据。' : '水力超限，需调整工况。'}</strong>${processConfirmed ? '工艺路线已人工确认' : '工艺路线仍需人工确认'}；CFD 不替代型式试验。</div>
         </div>
       </div>
       <div class="metrics">
@@ -1944,6 +2121,7 @@
         <span class="chip chip--soft">开度 ${num(p.opening, 0)}%</span>
         <span class="chip chip--soft">${esc(D.MESH[p.mesh]?.label || '中')}网格</span>
         <span class="chip chip--mock">示例云图</span>
+        <button type="button" class="btn" data-act="custom-plot">生成自定义图</button>
       </div>
       <div class="figs">
         <figure class="fig">
@@ -2227,7 +2405,7 @@
     if (!file) return;
     if (!/\.pdf$/i.test(file.name)) { toast('只支持单页 PDF'); return; }
     if (file.size > 20 * 1024 * 1024) { toast('文件超过 20 MB'); return; }
-    setAttachment({ kind: 'pdf', name: file.name, size: file.size, pages: 1, dpi: 300, preview: null });
+    setAttachment({ kind: 'pdf', name: file.name, size: file.size, pages: 1, dpi: 300, preview: null, file });
     focusComposer();
   }
 
@@ -2421,6 +2599,7 @@
         break;
       }
       case 'export': downloadJson(job); break;
+      case 'custom-plot': requestCustomPlot(job); break;
       case 'copy-json': copyText(JSON.stringify(buildExport(job), null, 2), 'JSON 已复制'); break;
       case 'download-json': downloadJson(job); break;
       default: break;
@@ -2428,6 +2607,18 @@
   }
 
   /* -------------------------------- approval -------------------------------- */
+
+  function requestCustomPlot(job) {
+    if (!API() || !job.apiId) {
+      toast('自定义图需要后端 API；当前是本地演示');
+      return;
+    }
+    const requestText = window.prompt('想画什么图？', '画一条压力沿中心线的曲线');
+    if (!requestText) return;
+    API().requestPlot(job.apiId, requestText)
+      .then(() => toast('已提交自定义图任务'))
+      .catch(err => toast(`提交失败：${err.message}`));
+  }
 
   function postApproval(job) {
     if (!job?.report) { toast('先上传图纸'); return; }
@@ -2466,6 +2657,14 @@
     const values = readApprovalForm(form);
     if (!values.heat.trim() || !values.ra.trim() || !values.reviewer.trim()) { toast('请补充完整的热处理、粗糙度与确认人'); return; }
     if (!values.ack) { toast('请先勾选确认'); return; }
+    if (API() && job.apiId) {
+      API().confirmProcess(job.apiId, {
+        reviewer: values.reviewer,
+        values: { heat: values.heat, ndt: values.ndt, ra: values.ra },
+        note: values.note,
+        ack: values.ack
+      }).catch(err => toast(`API 确认失败：${err.message}`));
+    }
     const now = Date.now();
     const review = job.report.process.review;
     review.status = 'confirmed';
@@ -2627,7 +2826,7 @@
     job.status = 'done';
 
     const params = baseParams(job);
-    const cfd = computeCfd(params);
+    const cfd = mockCfd(params);
     job.params = params;
 
     const intakeStages = D.STAGES.filter(s => ['convert', 'extract', 'checks', 'process'].includes(s.id));
