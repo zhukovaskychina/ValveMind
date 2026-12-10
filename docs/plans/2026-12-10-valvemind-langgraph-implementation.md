@@ -911,7 +911,7 @@ git commit -m "feat(valvemind): add process review graph"
 ### Task 11: ConversationGraph、路由与叙述
 
 **Files:**
-- Create: `app/agent/conversation/__init__.py`、`app/agent/conversation/state.py`、`app/agent/conversation/router.py`、`app/agent/conversation/graph.py`、`app/agent/llm/__init__.py`、`app/agent/llm/client.py`、`app/agent/llm/narrate.py`
+- Create: `app/agent/conversation/__init__.py`、`app/agent/conversation/state.py`、`app/agent/conversation/router.py`、`app/agent/conversation/graph.py`、`app/llm/__init__.py`、`app/llm/client.py`、`app/llm/narrate.py`
 - Test: `tests/test_router.py`、`tests/test_conversation_graph.py`、`tests/test_narrate.py`
 
 **Interfaces:**
@@ -984,7 +984,7 @@ Expected: 全部通过。
 - [ ] **Step 5: 提交**
 
 ```bash
-git add app/agent/conversation app/agent/llm tests/test_router.py tests/test_conversation_graph.py tests/test_narrate.py
+git add app/agent/conversation app/llm tests/test_router.py tests/test_conversation_graph.py tests/test_narrate.py
 git commit -m "feat(valvemind): add conversation graph and grounded narration"
 ```
 
