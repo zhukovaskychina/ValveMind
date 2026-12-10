@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+*.pyc
+outputs/
+data/*/images/
+data/external/
+data/real-eval/v1/raw/
+data/real-eval/v1/pages/
+*.safetensors
+*.pt
+*.log

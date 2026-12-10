@@ -1,0 +1,467 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#ffffff">
+  <meta name="description" content="ValveMind — 阀门图纸抽取、工艺校验与二维 CFD 水力分析工作台">
+  <title>ValveMind · 阀门图纸与水力校核</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="data.js" defer></script>
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#view">跳到主要内容</a>
+
+  <svg xmlns="http://www.w3.org/2000/svg" class="sprite" aria-hidden="true">
+    <symbol id="i-logo" viewBox="0 0 24 24">
+      <circle cx="12" cy="12" r="8.2" fill="none" stroke="currentColor" stroke-width="1.7"/>
+      <path d="M12 3.8v4.4M12 15.8v4.4M3.8 12h4.4M15.8 12h4.4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+      <circle cx="12" cy="12" r="2.1" fill="currentColor"/>
+    </symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.4" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="m15.8 15.8 4 4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></symbol>
+    <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+    <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 16V4m0 0L7.2 8.8M12 4l4.8 4.8" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/><path d="M4.5 15.5v3A1.5 1.5 0 0 0 6 20h12a1.5 1.5 0 0 0 1.5-1.5v-3" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></symbol>
+    <symbol id="i-file" viewBox="0 0 24 24"><path d="M6.5 3.5h7L18 8v12.5h-11.5Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M13.3 3.5V8h4.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M9 13h6M9 16.5h4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.4 4.4L19 7.3" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-check-circle" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.4" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="m8 12.2 2.7 2.7 5.3-5.6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 4.2 21 19.5H3Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M12 9.5v4.4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="12" cy="16.7" r="1" fill="currentColor"/></symbol>
+    <symbol id="i-xcircle" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.4" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="m9 9 6 6M15 9l-6 6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></symbol>
+    <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h13m0 0-5-5m5 5-5 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.8v12.4L18.5 12Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v11.5m0 0 4.6-4.6M12 15.5l-4.6-4.6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/><path d="M4.5 16.5v2A1.5 1.5 0 0 0 6 20h12a1.5 1.5 0 0 0 1.5-1.5v-2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8.5" y="8.5" width="11" height="11" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M15.5 5.5v-1A1.5 1.5 0 0 0 14 3H5.5A1.5 1.5 0 0 0 4 4.5V14a1.5 1.5 0 0 0 1.5 1.5h1" fill="none" stroke="currentColor" stroke-width="1.6"/></symbol>
+    <symbol id="i-chat" viewBox="0 0 24 24"><path d="M4.5 5.5h15v10h-8l-4.8 4v-4H4.5Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M8.5 9.5h7M8.5 12.3h4.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M19.5 14.2A7.7 7.7 0 0 1 9.8 4.5 8.2 8.2 0 1 0 19.5 14.2Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.2" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M12 2.8v2M12 19.2v2M2.8 12h2M19.2 12h2M5.5 5.5l1.4 1.4M17.1 17.1l1.4 1.4M18.5 5.5l-1.4 1.4M6.9 17.1l-1.4 1.4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></symbol>
+    <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m7 9.5 5 5 5-5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.4" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M12 7.2V12l3.2 2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></symbol>
+    <symbol id="i-spark" viewBox="0 0 24 24"><path d="M12 3.5c.5 4.6 2 6.1 6.5 6.5-4.5.4-6 1.9-6.5 6.5-.5-4.6-2-6.1-6.5-6.5 4.5-.4 6-1.9 6.5-6.5Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M18.6 15.6c.2 2 .9 2.7 2.9 2.9-2 .2-2.7.9-2.9 2.9-.2-2-.9-2.7-2.9-2.9 2-.2 2.7-.9 2.9-2.9Z" fill="currentColor"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M19.2 9.2A7.6 7.6 0 0 0 5.4 7.1L3.8 8.8M4.8 14.8a7.6 7.6 0 0 0 13.8 2.1l1.6-1.7" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><path d="M3.8 4.3v4.5h4.5M20.2 19.7v-4.5h-4.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.8 12S6 6.8 12 6.8 21.2 12 21.2 12 18 17.2 12 17.2 2.8 12 2.8 12Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><circle cx="12" cy="12" r="2.8" fill="none" stroke="currentColor" stroke-width="1.7"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="9.5" rx="1.8" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></symbol>
+    <symbol id="i-terminal" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="14" rx="2" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="m7.5 9.5 3 2.5-3 2.5M12.8 15h3.7" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-route" viewBox="0 0 24 24"><circle cx="6" cy="6" r="2.2" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="18" cy="18" r="2.2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M6 8.2v3.1A2.2 2.2 0 0 0 8.2 13.5h7.6a2.2 2.2 0 0 1 2.2 2.2v0.1" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
+    <symbol id="i-gauge" viewBox="0 0 24 24"><path d="M4.5 17.5a8.5 8.5 0 1 1 15 0" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><path d="M12 13.5 15.8 9" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="12" cy="13.5" r="1.6" fill="currentColor"/></symbol>
+    <symbol id="i-expand" viewBox="0 0 24 24"><path d="M9 4.5H4.5V9M15 4.5h4.5V9M9 19.5H4.5V15M15 19.5h4.5V15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.4" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M12 11v5.2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="12" cy="7.8" r="1.1" fill="currentColor"/></symbol>
+    <symbol id="i-doc" viewBox="0 0 24 24"><path d="M6.5 3.5h7L18 8v12.5h-11.5Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M13.3 3.5V8h4.5M9 12h6M9 15.5h6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
+    <symbol id="i-filter" viewBox="0 0 24 24"><path d="M4 6h16M7 12h10M10 18h4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+  </svg>
+
+  <div class="app">
+    <aside class="sidebar" id="sidebar" aria-label="任务列表">
+      <div class="sidebar__top">
+        <div class="brand">
+          <span class="brand__mark"><svg class="icon" aria-hidden="true"><use href="#i-logo"/></svg></span>
+          <span class="brand__text"><strong>ValveMind</strong><small>阀门图纸 · 水力校核</small></span>
+        </div>
+        <button class="icon-btn sidebar__close" id="sidebarClose" type="button" aria-label="关闭任务列表"><svg class="icon"><use href="#i-close"/></svg></button>
+      </div>
+
+      <button class="newbtn" id="newJobBtn" type="button"><svg class="icon"><use href="#i-plus"/></svg>新建分析</button>
+
+      <div class="searchwrap">
+        <svg class="icon searchwrap__icon" aria-hidden="true"><use href="#i-search"/></svg>
+        <input id="jobSearch" type="search" placeholder="搜索任务" aria-label="搜索任务" autocomplete="off">
+      </div>
+
+      <nav class="jobnav" id="jobNav" aria-label="任务">
+        <div id="jobLists"></div>
+      </nav>
+
+      <div class="sidebar__foot">
+        <button class="modecard" id="modeInfo" type="button">
+          <span class="modecard__dot" aria-hidden="true"></span>
+          <span class="modecard__body"><strong>Mock 抽取</strong><small>开发期启用 · 最后接 GPU</small></span>
+          <svg class="icon" aria-hidden="true"><use href="#i-info"/></svg>
+        </button>
+        <button class="themebtn js-theme" id="themeBtn2" type="button">
+          <svg class="icon" aria-hidden="true"><use href="#i-moon"/></svg>
+          <span class="js-theme-label">深色模式</span>
+        </button>
+      </div>
+    </aside>
+
+    <div class="scrim" id="scrim" hidden></div>
+
+    <div class="main">
+      <header class="topbar">
+        <button class="icon-btn topbar__menu" id="menuBtn" type="button" aria-label="打开任务列表" aria-expanded="false" aria-controls="sidebar"><svg class="icon"><use href="#i-menu"/></svg></button>
+        <nav class="crumbs" aria-label="面包屑">
+          <button class="crumbhome" id="crumbHome" type="button">ValveMind</button>
+          <span class="crumbs__sep" aria-hidden="true">/</span>
+          <span class="crumbs__current" id="crumbCurrent">新分析</span>
+        </nav>
+        <div class="topbar__right">
+          <span class="localnote"><svg class="icon" aria-hidden="true"><use href="#i-lock"/></svg>本地运行 · 图纸不上传</span>
+          <span class="chip chip--mock" id="modePill"><span class="dot dot--mock" aria-hidden="true"></span>Mock 抽取</span>
+          <button class="icon-btn js-theme" id="themeBtn" type="button" aria-label="切换深色模式"><svg class="icon js-theme-icon" aria-hidden="true"><use href="#i-moon"/></svg></button>
+        </div>
+      </header>
+
+      <div class="view" id="view">
+        <div class="view__inner setup" id="setupView">
+          <section class="setup__intro">
+            <div class="eyebrow"><span class="eyebrow__line"></span>NEW ANALYSIS · 新分析</div>
+            <h1>从一张图纸，到可追溯的水力判定</h1>
+            <p>上传单页阀门图纸，补充工况与工艺选项。Agent 完成抽取、规则校验、工艺建议与二维 CFD，并把每一步来源写进报告。</p>
+            <div class="intro__meta">
+              <span class="pill"><span class="pill__dot" aria-hidden="true"></span>Mock 抽取</span>
+              <span class="pill">OpenFOAM simpleFoam</span>
+              <span class="pill">工艺人工确认</span>
+              <button class="linkbtn intro__sample" id="openSampleBtn" type="button">查看示例报告<svg class="icon"><use href="#i-arrow"/></svg></button>
+            </div>
+          </section>
+
+          <div class="setup__grid">
+            <form class="formcol" id="setupForm">
+              <section class="card setupcard">
+                <div class="setupcard__head">
+                  <span class="stepnum">01</span>
+                  <div class="setupcard__title"><h2>图纸</h2><p>单页 PDF · 仅内部使用</p></div>
+                  <span class="chip chip--soft">必填</span>
+                </div>
+                <div class="setupcard__body">
+                  <div class="drop" id="dropzone" role="button" tabindex="0" aria-label="上传单页 PDF 图纸">
+                    <span class="drop__icon"><svg class="icon icon--lg" aria-hidden="true"><use href="#i-upload"/></svg></span>
+                    <span class="drop__title">拖入单页 PDF，或点击选择</span>
+                    <span class="drop__hint">最大 20 MB · 仅支持 1 页 · 自动转 300 DPI</span>
+                  </div>
+                  <input type="file" id="fileInput" accept="application/pdf,.pdf" hidden>
+                  <div class="filecard" id="fileCard" hidden>
+                    <span class="filecard__thumb" id="fileThumb" aria-hidden="true"><svg class="icon"><use href="#i-file"/></svg></span>
+                    <span class="filecard__body"><strong id="fileName">GV-2026-0182.pdf</strong><small id="fileMeta">示例图纸 · 1 页 · A3</small></span>
+                    <span class="chip chip--soft" id="fileTag">示例</span>
+                    <span class="filecard__actions">
+                      <button type="button" class="iconbtn" id="replaceFile" aria-label="更换图纸"><svg class="icon"><use href="#i-refresh"/></svg></button>
+                      <button type="button" class="iconbtn" id="removeFile" aria-label="移除图纸"><svg class="icon"><use href="#i-close"/></svg></button>
+                    </span>
+                  </div>
+                  <div class="dropfoot">
+                    <button type="button" class="linkbtn" id="useSample">使用示例图纸 GV-2026-0182<svg class="icon"><use href="#i-arrow"/></svg></button>
+                    <span class="help" id="drawingHint">图纸只在本地 outputs/jobs/ 下处理</span>
+                  </div>
+                </div>
+              </section>
+
+              <section class="card setupcard">
+                <div class="setupcard__head">
+                  <span class="stepnum">02</span>
+                  <div class="setupcard__title"><h2>工况与判定</h2><p>用于水力校核与 CFD 边界</p></div>
+                  <span class="chip chip--soft">必填</span>
+                </div>
+                <div class="setupcard__body">
+                  <div class="fieldgrid">
+                    <div class="field">
+                      <label for="valveType">阀门类型</label>
+                      <div class="selectwrap">
+                        <select id="valveType" name="valveType" required>
+                          <option value="gate" selected>闸阀 Gate</option>
+                          <option value="globe">截止阀 Globe</option>
+                          <option value="ball">球阀 Ball</option>
+                          <option value="check">止回阀 Check</option>
+                          <option value="butterfly">蝶阀 Butterfly</option>
+                        </select>
+                        <svg class="icon selectwrap__icon" aria-hidden="true"><use href="#i-chevron"/></svg>
+                      </div>
+                    </div>
+                    <div class="field">
+                      <label for="dn">公称通径</label>
+                      <div class="selectwrap">
+                        <select id="dn" name="dn" required>
+                          <option value="50">DN50</option>
+                          <option value="80">DN80</option>
+                          <option value="100">DN100</option>
+                          <option value="150" selected>DN150</option>
+                          <option value="200">DN200</option>
+                          <option value="250">DN250</option>
+                          <option value="300">DN300</option>
+                        </select>
+                        <svg class="icon selectwrap__icon" aria-hidden="true"><use href="#i-chevron"/></svg>
+                      </div>
+                    </div>
+                    <div class="field">
+                      <label for="pn">公称压力</label>
+                      <div class="selectwrap">
+                        <select id="pn" name="pn" required>
+                          <option value="10">PN10</option>
+                          <option value="16" selected>PN16</option>
+                          <option value="25">PN25</option>
+                          <option value="40">PN40</option>
+                        </select>
+                        <svg class="icon selectwrap__icon" aria-hidden="true"><use href="#i-chevron"/></svg>
+                      </div>
+                    </div>
+                    <div class="field">
+                      <label for="opening">开度</label>
+                      <div class="range">
+                        <input type="range" id="opening" name="opening" min="10" max="100" step="5" value="100">
+                        <output id="openingVal" for="opening">100%</output>
+                      </div>
+                    </div>
+
+                    <div class="field">
+                      <label for="fluid">介质</label>
+                      <div class="selectwrap">
+                        <select id="fluid" name="fluid" required>
+                          <option value="water" selected>水 · 20°C</option>
+                          <option value="air">空气</option>
+                          <option value="steam">饱和蒸汽</option>
+                          <option value="oil">油</option>
+                        </select>
+                        <svg class="icon selectwrap__icon" aria-hidden="true"><use href="#i-chevron"/></svg>
+                      </div>
+                    </div>
+                    <div class="field">
+                      <label for="temp">温度</label>
+                      <div class="inputwrap"><input id="temp" name="temp" type="number" value="20" min="-20" max="350" step="1" required><span>°C</span></div>
+                    </div>
+                    <div class="field field--span2">
+                      <label id="inletModeLabel">入口条件</label>
+                      <div class="seg" role="radiogroup" aria-labelledby="inletModeLabel">
+                        <input type="radio" id="inletFlow" name="inletMode" value="flow" checked>
+                        <label for="inletFlow">按流量</label>
+                        <input type="radio" id="inletVel" name="inletMode" value="velocity">
+                        <label for="inletVel">按流速</label>
+                      </div>
+                    </div>
+
+                    <div class="field field--span2">
+                      <label for="inletValue" id="inletLabel">入口流量</label>
+                      <div class="inputwrap"><input id="inletValue" name="inletValue" type="number" value="180" min="0.1" step="0.1" required><span id="inletUnit">m³/h</span></div>
+                      <span class="field__hint" id="inletHint">≈ 2.83 m/s · DN150</span>
+                    </div>
+                    <div class="field field--span2">
+                      <label for="outletPressure">出口压力</label>
+                      <div class="inputwrap"><input id="outletPressure" name="outletPressure" type="number" value="0.30" min="0.01" max="10" step="0.01" required><span>MPa(G)</span></div>
+                      <span class="field__hint">表压，用于最低压力与汽蚀判定</span>
+                    </div>
+
+                    <div class="field field--span2">
+                      <label for="dpAllow">允许压降 ΔP</label>
+                      <div class="inputwrap"><input id="dpAllow" name="dpAllow" type="number" value="50" min="0.1" step="0.1" required><span>kPa</span></div>
+                    </div>
+                    <div class="field field--span2">
+                      <label for="vmaxAllow">最大流速</label>
+                      <div class="inputwrap"><input id="vmaxAllow" name="vmaxAllow" type="number" value="4.0" min="0.1" step="0.1" required><span>m/s</span></div>
+                    </div>
+                    <div class="field field--span2">
+                      <label for="pMargin">最小压力裕量</label>
+                      <div class="inputwrap"><input id="pMargin" name="pMargin" type="number" value="10" min="0" step="0.5" required><span>kPa</span></div>
+                      <span class="field__hint">pmin ≥ 汽化压力 + 裕量</span>
+                    </div>
+                  </div>
+                  <div class="formnote"><svg class="icon" aria-hidden="true"><use href="#i-info"/></svg>判定阈值由你给出；Agent 不会自行放宽判定条件。</div>
+                </div>
+              </section>
+
+              <section class="card setupcard">
+                <div class="setupcard__head">
+                  <span class="stepnum">03</span>
+                  <div class="setupcard__title"><h2>工艺与 CFD 选项</h2><p>不影响抽取，可复用于重算</p></div>
+                  <span class="chip chip--soft">可选</span>
+                </div>
+                <div class="setupcard__body">
+                  <div class="fieldgrid">
+                    <div class="field field--span2">
+                      <label id="meshLabel">网格等级</label>
+                      <div class="meshgrid" role="radiogroup" aria-labelledby="meshLabel">
+                        <label class="meshopt"><input type="radio" name="mesh" value="coarse"><span><strong>粗</strong><small>≈ 9 万单元</small></span></label>
+                        <label class="meshopt"><input type="radio" name="mesh" value="medium" checked><span><strong>中</strong><small>≈ 18.6 万单元</small></span></label>
+                        <label class="meshopt"><input type="radio" name="mesh" value="fine"><span><strong>细</strong><small>≈ 37 万单元</small></span></label>
+                      </div>
+                    </div>
+                    <div class="field">
+                      <label for="batch">批量</label>
+                      <div class="inputwrap"><input id="batch" name="batch" type="number" value="50" min="1" step="1"><span>件</span></div>
+                    </div>
+                    <div class="field">
+                      <label for="surface">表面处理</label>
+                      <div class="selectwrap">
+                        <select id="surface" name="surface">
+                          <option value="epoxy" selected>环氧涂层</option>
+                          <option value="galv">镀锌</option>
+                          <option value="paint">喷漆</option>
+                          <option value="none">无</option>
+                        </select>
+                        <svg class="icon selectwrap__icon" aria-hidden="true"><use href="#i-chevron"/></svg>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="notice notice--soft"><svg class="icon" aria-hidden="true"><use href="#i-info"/></svg><span>工艺路线由规则库生成建议；缺失信息在报告页由工艺工程师确认，确认前不冻结。</span></div>
+                </div>
+              </section>
+            </form>
+
+            <aside class="setup__aside" aria-label="Agent 计划">
+              <div class="card plan">
+                <div class="plan__top">
+                  <span class="agentdot" aria-hidden="true"></span>
+                  <span class="plan__eyebrow">AGENT PLAN</span>
+                  <span class="chip chip--mock">Mock</span>
+                </div>
+                <h2>7 步完成一次分析</h2>
+                <ol class="plan__list">
+                  <li class="plan__step"><span class="plan__num">1</span><span class="plan__body"><strong>转换图纸</strong><small>PDF → PNG 300 DPI</small><code>convert_pdf</code></span></li>
+                  <li class="plan__step"><span class="plan__num">2</span><span class="plan__body"><strong>抽取字段与明细</strong><small>12 字段 · 9 项零件</small><code>extract_drawing</code></span></li>
+                  <li class="plan__step"><span class="plan__num">3</span><span class="plan__body"><strong>规则校验图纸</strong><small>尺寸 / 材料 / 标准</small><code>check_drawing</code></span></li>
+                  <li class="plan__step"><span class="plan__num">4</span><span class="plan__body"><strong>生成工艺路线</strong><small>建议 + 缺失信息</small><code>suggest_process</code></span></li>
+                  <li class="plan__step"><span class="plan__num">5</span><span class="plan__body"><strong>参数化二维几何</strong><small>中截面 · 边界条件</small><code>build_geometry</code></span></li>
+                  <li class="plan__step"><span class="plan__num">6</span><span class="plan__body"><strong>网格与求解</strong><small>gmsh · OpenFOAM simpleFoam</small><code>run_cfd</code></span></li>
+                  <li class="plan__step"><span class="plan__num">7</span><span class="plan__body"><strong>汇总报告</strong><small>指标 · 判定 · 追溯</small><code>assemble_report</code></span></li>
+                </ol>
+                <div class="plan__trust"><svg class="icon" aria-hidden="true"><use href="#i-lock"/></svg>图纸仅本地处理，不上传外部服务</div>
+                <button type="submit" form="setupForm" class="btn btn--primary btn--block" id="startBtn"><svg class="icon" aria-hidden="true"><use href="#i-play"/></svg>开始分析</button>
+                <p class="plan__eta">Mock 演示约 11 秒 · 实际 30 秒–5 分钟</p>
+              </div>
+              <div class="card edgecard">
+                <div class="edgecard__title"><svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg>结果边界</div>
+                <p>CFD 只覆盖闸阀二维中截面的稳态水力性能；工艺路线需人工确认，不替代型式试验。</p>
+              </div>
+            </aside>
+          </div>
+        </div>
+
+        <div id="jobView" hidden></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="mobilebar" id="mobilebar">
+    <div class="mobilebar__meta"><strong>7 步 · Mock</strong><span>约 11 秒</span></div>
+    <button type="submit" form="setupForm" class="btn btn--primary">开始分析<svg class="icon" aria-hidden="true"><use href="#i-play"/></svg></button>
+  </div>
+
+  <dialog id="processDialog" class="dialog" aria-labelledby="processTitle">
+    <form id="processForm">
+      <div class="dialog__head">
+        <div class="eyebrow">HUMAN REVIEW · 工艺确认</div>
+        <h2 id="processTitle">确认工艺路线</h2>
+        <p>图纸未给出以下 3 项信息，需要工艺工程师补充。确认后才可冻结路线。</p>
+      </div>
+      <div class="dialog__body">
+        <div class="missingedit">
+          <label class="missingedit__row" for="pHeat">
+            <span class="srcchip srcchip--rule">P-03</span>
+            <span class="missingedit__label"><strong>热处理制度</strong><small>正火 + 回火，硬度 ≤ 197 HB</small></span>
+            <input class="input" id="pHeat" type="text" value="正火 + 回火，硬度 ≤ 197 HB">
+          </label>
+          <label class="missingedit__row" for="pNdt">
+            <span class="srcchip srcchip--rule">P-06</span>
+            <span class="missingedit__label"><strong>NDT 抽检比例</strong><small>对接焊缝检测比例</small></span>
+            <span class="selectwrap missingedit__select">
+              <select id="pNdt">
+                <option selected>RT 20%（对接焊缝）</option>
+                <option>UT 100%（锻件）</option>
+                <option>PT 100%（密封面）</option>
+                <option>按合同约定</option>
+              </select>
+              <svg class="icon selectwrap__icon" aria-hidden="true"><use href="#i-chevron"/></svg>
+            </span>
+          </label>
+          <label class="missingedit__row" for="pRa">
+            <span class="srcchip srcchip--rule">P-05</span>
+            <span class="missingedit__label"><strong>密封面粗糙度</strong><small>阀座密封面最终加工要求</small></span>
+            <input class="input" id="pRa" type="text" value="Ra 0.8 μm">
+          </label>
+        </div>
+        <div class="field">
+          <label for="pReviewer">确认人</label>
+          <input class="input" id="pReviewer" type="text" value="张工" autocomplete="off">
+        </div>
+        <div class="field">
+          <label for="pNote">备注（可选）</label>
+          <textarea class="input textarea" id="pNote" rows="2" placeholder="例如：按供应商热处理能力调整"></textarea>
+        </div>
+        <label class="check"><input type="checkbox" id="pAck"><span>我已核对 12 道工序及来源，确认可进入工艺冻结。</span></label>
+        <p class="dialog__note">确认记录写入 process.review，不覆盖 Agent 建议的原始来源。</p>
+      </div>
+      <div class="dialog__foot">
+        <button type="button" class="btn" data-close="processDialog">取消</button>
+        <button type="submit" class="btn btn--primary" id="processConfirmBtn" disabled>确认工艺</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="rerunDialog" class="dialog" aria-labelledby="rerunTitle">
+    <form id="rerunForm">
+      <div class="dialog__head">
+        <div class="eyebrow">CFD RERUN · 仅重算水力</div>
+        <h2 id="rerunTitle">重新运行 CFD</h2>
+        <p>复用图纸抽取与工艺路线，只重算几何、网格、求解与后处理。</p>
+      </div>
+      <div class="dialog__body">
+        <div class="field">
+          <label for="rOpening">开度</label>
+          <div class="range"><input type="range" id="rOpening" min="10" max="100" step="5" value="100"><output id="rOpeningVal" for="rOpening">100%</output></div>
+        </div>
+        <div class="fieldgrid">
+          <div class="field">
+            <label for="rFlow">入口流量</label>
+            <div class="inputwrap"><input id="rFlow" type="number" min="0.1" step="0.1" value="180" required><span>m³/h</span></div>
+          </div>
+          <div class="field">
+            <label for="rMesh">网格等级</label>
+            <div class="selectwrap">
+              <select id="rMesh">
+                <option value="coarse">粗 · ≈ 9 万</option>
+                <option value="medium" selected>中 · ≈ 18.6 万</option>
+                <option value="fine">细 · ≈ 37 万</option>
+              </select>
+              <svg class="icon selectwrap__icon" aria-hidden="true"><use href="#i-chevron"/></svg>
+            </div>
+          </div>
+        </div>
+        <div class="notice notice--soft"><svg class="icon" aria-hidden="true"><use href="#i-refresh"/></svg><span>预计 Mock 4 秒 · 实际 1–3 分钟。云图为示例资产，不随 Mock 参数变化；指标会按新参数重算。</span></div>
+      </div>
+      <div class="dialog__foot">
+        <button type="button" class="btn" data-close="rerunDialog">取消</button>
+        <button type="submit" class="btn btn--primary">重算 CFD</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="lightbox" class="lightbox" aria-label="图片预览">
+    <button type="button" class="icon-btn lightbox__close" id="lightboxClose" aria-label="关闭预览"><svg class="icon"><use href="#i-close"/></svg></button>
+    <div class="lightbox__stage"><img id="lightboxImg" alt=""><div class="lightbox__cap" id="lightboxCap"></div></div>
+  </dialog>
+
+  <div class="drawer-scrim" id="drawerScrim" hidden></div>
+  <aside class="drawer" id="drawer" role="dialog" aria-modal="true" aria-labelledby="drawerTitle" aria-hidden="true" inert>
+    <header class="drawer__head">
+      <div>
+        <div class="eyebrow">ASK THE RESULT · 问结果</div>
+        <h2 id="drawerTitle">基于当前报告回答</h2>
+      </div>
+      <button class="icon-btn" id="drawerClose" type="button" aria-label="关闭问答"><svg class="icon"><use href="#i-close"/></svg></button>
+    </header>
+    <div class="drawer__body" id="drawerBody">
+      <div class="qa-empty" id="qaEmpty">
+        <span class="qa-empty__mark"><svg class="icon" aria-hidden="true"><use href="#i-spark"/></svg></span>
+        <h3>可以问结果，也可以让我重算</h3>
+        <p>答案只引用当前任务的数据，并给出可执行动作。</p>
+        <div class="suggestions" id="qaSuggestions">
+          <button type="button" class="suggestion" data-q="为什么判定水力可行？">为什么判定水力可行？</button>
+          <button type="button" class="suggestion" data-q="哪些工艺参数还缺失？">哪些工艺参数还缺失？</button>
+          <button type="button" class="suggestion" data-q="最大流速出现在哪里？">最大流速出现在哪里？</button>
+          <button type="button" class="suggestion" data-q="开度降到 50% 会怎样？">开度降到 50% 会怎样？</button>
+          <button type="button" class="suggestion" data-q="这个结果能直接用于制造吗？">这个结果能直接用于制造吗？</button>
+        </div>
+      </div>
+      <div class="messages" id="qaMessages" aria-live="polite"></div>
+    </div>
+    <form class="drawer__composer" id="qaForm">
+      <input class="input" id="qaInput" type="text" placeholder="例如：开度降到 50% 会怎样？" autocomplete="off" aria-label="输入问题">
+      <button type="submit" class="btn btn--primary btn--send" aria-label="发送问题"><svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></button>
+    </form>
+  </aside>
+
+  <button class="fab" id="qaFab" type="button" hidden><svg class="icon" aria-hidden="true"><use href="#i-chat"/></svg>问结果</button>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <div class="sr-only" id="live" aria-live="polite"></div>
+</body>
+</html>
