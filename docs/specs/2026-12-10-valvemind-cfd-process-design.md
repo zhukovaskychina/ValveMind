@@ -1,9 +1,19 @@
 # ValveMind：图纸校验 + 制造工艺 + 2D CFD 设计
 
 - 日期：2026-12-10
-- 状态：草稿（待批准）
+- 状态：已批准（2026-12-10，含 LangGraph 架构修订）
 - 关联：`docs/specs/2026-12-10-valvemind-design.md`、`docs/plans/2026-12-10-valvemind-lora-demo.md`
 - 范围：在现有 ValveMind demo 上增加“图纸问题检查 + 制造工艺分析 + 2D CFD 水力校核”的闭环；不改 tinygpt-go。
+- 架构修订：LangGraph 编排、VL 抽取位置、自定义图沙箱；详见 §19。
+
+**修订摘要（2026-12-10）**
+
+- 编排层改用 LangGraph；对话图与长任务图分离。
+- VL 模型定位在 `IntakeGraph.extract`；v1 仍用 mock 抽取，接口预留。
+- 标准报告图由确定性后处理生成；自定义图由 Agent 生成脚本，在沙箱执行。
+- 长任务使用持久化检查点，支持取消、恢复、人工中断和事件流。
+- 后端报告形状对齐 chat-first UI；引擎模型与 UI 形状之间加适配层。
+- 子任务协作先用子图，supervisor 与 `Send` 留到 v1.1。
 
 ## 1. 目标
 
@@ -22,7 +32,9 @@
 - 不支持 DWG/STEP/扫描手写图纸；v1 只接受 PDF（单页 GA 图）。
 - 不替代设计/工艺工程师；输出是建议，不是生产放行依据。
 - 不做多用户/权限/云端多租户。
-- v1 不接 GPU/VLM 自动抽取；LLM 只解读结构化结果，不接收原始 PDF 或厂商图像。
+- v1 不接 GPU/VLM 自动抽取；`extract` 节点保留 VL 适配接口，v2 可切换。LLM 只解读结构化结果，不接收原始 PDF 或厂商图像。
+- 不做任意代码执行；自定义图只在受限沙箱内运行，且只读后处理数据。
+- 不做多 Agent 自治；v1 用子图编排，supervisor 留到 v1.1。
 - 外发演示只用合成样例；厂商 PDF 仅内部测试。
 
 ## 3. 约束
@@ -36,6 +48,11 @@
 - 厂商 PDF 只做内部测试/评测，不上传外部服务、不再分发、不训练；外发演示不录制、不截图、不出现厂商 PDF。
 - LLM 解读只接收结构化结果卡（JSON），不接收 PDF/图像；可关闭并回退模板。
 - 所有任务产物写 `outputs/jobs/<job_id>/`，gitignored；记录 OpenFOAM 版本、网格、残差、输入 hash。
+- 编排层使用 LangGraph；对话图与长任务图分离；检查点持久化（SQLite v1，Postgres 以后）。
+- 长任务必须可恢复、可取消、可观测；事件流驱动 UI 运行卡。
+- 自定义图由 Agent 生成脚本，在无网络、只读输入、资源受限的沙箱中执行；标准报告图仍由确定性模板生成。
+- VL 模型只负责图纸→结构化字段，不参与 CFD/工艺判定；v1 仍用 mock 抽取。
+- UI v1 只开放水；空气/蒸汽/油标记为暂不支持。
 
 ## 4. 方案选择
 
@@ -81,24 +98,43 @@
 ## 5. 总体架构
 
 ```text
-Browser (app/web)
-  │  POST /api/analyze (PDF + params)
+Browser (app/web, chat-first)
+  │ POST /api/jobs (PDF + params)
+  │ GET  /api/jobs/{id}           状态/进度
+  │ GET  /api/jobs/{id}/events    SSE/轮询事件
+  │ GET  /api/jobs/{id}/result    UI report JSON
+  │ POST /api/jobs/{id}/runs      CFD / rerun
+  │ POST /api/jobs/{id}/messages  对话
+  │ POST /api/jobs/{id}/process/confirm 工艺确认
   ▼
 FastAPI (app/server.py)
-  │  create job → SQLite → worker
+  │ 只入队/查询/SSE，不跑长任务
   ▼
-Pipeline (app/pipeline.py)
-  1. PDF → PNG (PyMuPDF/pdftoppm)
-  2. 参数载入（手工填写/示例 JSON；VLM 抽取后续接入，v1 不依赖 GPU）
-  3. 图纸规则检查
-  4. 工艺规则引擎（YAML）
-  5. CFD:
-       geometry.py → gmsh → OpenFOAM case → simpleFoam → post.py
-  6. 报告组装（结果卡 → LLM 解读 → 数值校验；无 LLM 时回退确定性模板）
+Worker (single concurrency)
+  │ graph.astream(thread_id=...)
   ▼
-GET /api/jobs/{id} → 进度/日志
-GET /api/jobs/{id}/result → 报告 JSON + 云图/残差图
+LangGraph
+  ├─ ConversationGraph  thread_id = job_id
+  │    router → answer / clarify / start_run / review / export
+  ├─ IntakeGraph         thread_id = job_id:intake:run_id
+  │    convert → extract → checks → process
+  ├─ CfdGraph            thread_id = job_id:cfd:run_id
+  │    geometry → mesh → case/solve (user + 100% ref) → post → plot_standard → report
+  ├─ ReviewGraph         thread_id = job_id:review:review_id
+  │    interrupt(pending) → resume(values) → confirmed
+  └─ PlotGraph           thread_id = job_id:plot:plot_id
+       plan → generate_script → sandbox_exec → validate → describe
+
+Checkpointer: SQLite v1 / Postgres later
+Artifacts: outputs/jobs/<job_id>/
 ```
+
+- 对话图与长任务图分离：CFD 跑几分钟时，对话仍可继续回答。
+- 每次 intake/CFD/rerun 是一个独立 run，有自己的 `thread_id` 和检查点。
+- `extract` 节点是 VL 模型的唯一入口；v1 用 mock，v2 切 VL。
+- 标准图在 `plot_standard` 节点确定性生成；自定义图走 `PlotGraph` 沙箱。
+- 事件流由节点通过 `StreamWriter` 发出，API 以 SSE/轮询转发给 UI 运行卡。
+- 详细图设计、状态契约和长任务处理见 §19。
 
 ## 6. 输入契约
 
@@ -129,7 +165,7 @@ GET /api/jobs/{id}/result → 报告 JSON + 云图/残差图
     "inlet_type": "velocity",
     "inlet_velocity_m_s": 2.0,
     "inlet_mass_flow_kg_s": null,
-    "outlet_pressure_kpa": 101.325,
+    "outlet_pressure_kpa_abs": 101.325,
     "allowable_dp_kpa": 10.0,
     "max_velocity_m_s": 5.0,
     "min_pressure_margin_kpa": 20.0,
@@ -152,6 +188,8 @@ GET /api/jobs/{id}/result → 报告 JSON + 云图/残差图
 - `process` 选项 v1 仅作元数据，不影响路线；工艺参数化留到 v2。
 - `opening_pct` 只影响 CFD，不影响图纸抽取。
 - 数值字段服务端做范围校验，拒绝非数字/越界。
+- 创建任务的规范端点为 `POST /api/jobs`；`POST /api/analyze` 保留为兼容别名，内部转发。
+- API 压力字段固定为 `outlet_pressure_kpa_abs`（绝对压力，kPa）。UI 输入 MPa(G)，发送前按当地大气压 101.325 kPa 转为绝对压力；后端只接受绝对压力，不再做基准猜测。`ui_schema` 只负责显示格式化。
 
 ## 7. 输出契约
 
@@ -176,7 +214,7 @@ GET /api/jobs/{id}/result → 报告 JSON + 云图/残差图
     "geometry": {"source": "template", "params": {"dn": 150, "seat_bore_mm": 135, "opening_pct": 100}, "assumptions": ["2D 平面中截面", "简化阀腔"]},
     "mesh": {"level": "coarse", "cells": 32000, "check_mesh": "pass"},
     "solver": {"name": "simpleFoam", "version": "pinned-by-image", "turbulence": "kOmegaSST", "iterations": 620, "converged": true},
-    "results": {"dp_kpa": 3.2, "kv": 120.5, "max_velocity_m_s": 3.1, "min_pressure_kpa": 45.0, "cavitation_index": 2.1},
+    "results": {"dp_kpa": 3.2, "kv_100pct": 120.5, "kv_user_opening": 120.5, "q_2d_m2_s": 0.05, "d_char_m": 0.135, "max_velocity_m_s": 3.1, "min_pressure_kpa_abs": 45.0, "cavitation_index": 2.1},
     "verdict": {"hydraulic_feasible": true, "reasons": ["ΔP 3.2 ≤ 10.0 kPa", "最大流速 3.1 ≤ 5.0 m/s", "最低压力 45.0 ≥ 汽化压力 + 裕量"]},
     "images": {"velocity": "...", "pressure": "...", "residuals": "..."},
     "assumptions": ["未做实验验证", "2D 简化"]
@@ -188,6 +226,8 @@ GET /api/jobs/{id}/result → 报告 JSON + 云图/残差图
 
 - `verdict` 只表示水力可行；报告顶部必须同时显示“制造工艺：建议/待确认”，避免混淆。
 - Kv 默认单位 m³/h @ 1 bar；报告写清单位。
+- 本节 JSON 是引擎内部形状；UI report 形状与映射见 §19.10。
+- `hydraulic_feasible` 允许 `true | false | null`；`null` 表示未收敛/不确定，UI 必须显示第三态，不能只做两态。
 
 ## 8. 图纸检查
 
@@ -282,9 +322,9 @@ v1 规则需人工审核；规则文件带 `review_status: draft|reviewed` 和 `
 
 - `foamToVTK` / `postProcess` → meshio 读取。
 - ΔP 在阀体进出口监测面取面积平均压差，不用整段 5D+L+10D 的压降；管段摩擦单独记录。
-- 2D 的 Q 是单位深度流量；Kv 只能报“2D 等效值”，不能直接和厂商 3D Kv 比较；报告写清。
-- Kv 同时报 100% 开度和用户开度两个值；标题指标用 100% 开度。
-- 最大速度、最低压力、空化指数 σ = (p_min − p_vapor) / (0.5 ρ v_ref²)。
+- 2D 的 Q 是单位深度流量 q_2d（m²/s）。报告同时给 q_2d 和换算后的 Q_equiv = q_2d × d_char；Kv_2d = Q_equiv / √(ΔP[bar])，单位 m³/h @ 1 bar。特征深度 d_char 取阀座通径 d_seat；缺失时取 0.9D 并写入 assumptions。Kv 标“2D 等效，特征深度=阀座通径”，不可直接和厂商 3D Kv 比较。
+- Kv 同时报 100% 开度和用户开度两个值；标题指标用 100% 开度。用户开度 < 100% 时，同一 CfdGraph 内同时跑用户 case 和 100% 参考 case（共享 geometry/mesh，结果分别写 `cfd/user/`、`cfd/reference/`）；开度=100% 时只跑一次。参考 case 失败不阻断用户 case 的 verdict；100% Kv 标 unavailable/partial。
+- 最大速度、最低压力、空化指数 σ = (p_min − p_vapor) / (0.5 ρ v_ref²)。v_ref 取阀座截面平均速度 q_2d / d_char。σ 仅作诊断/参考，不进入 `hydraulic_feasible` 判定；UI 可显示参考阈值 1.5，但必须标注“非判据”。
 - 云图：速度幅值、压力；matplotlib `tricontourf`；统一色标；标注入口/出口。
 - 残差图：解析 log。
 - 结论：`ΔP ≤ allowable_dp`、`max_v ≤ max_v_limit`、`min_p ≥ p_vapor + margin` 三者同时满足才 `hydraulic_feasible=true`；未收敛时 `hydraulic_feasible=null`（inconclusive），不硬判。
@@ -307,66 +347,130 @@ v1 规则需人工审核；规则文件带 `review_status: draft|reviewed` 和 `
 
 ## 11. 任务与接口
 
-- `POST /api/analyze` → `{job_id}`
-- `GET /api/jobs/{id}` → `{status, stage, progress, error}`
-- `GET /api/jobs/{id}/log?tail=200` → 文本
-- `GET /api/jobs/{id}/result` → 报告 JSON
-- `GET /results/{job_id}/...` → 云图/残差图
-- `GET /api/health` → OpenFOAM/gmsh 版本、模型可用性
+### 11.1 API
 
-任务状态：`queued → running → succeeded/failed/cancelled`。
+| 方法 | 路径 | 作用 |
+|---|---|---|
+| POST | `/api/jobs` | multipart：PDF + params JSON；创建 job，入队 intake |
+| GET | `/api/jobs` | 会话列表 |
+| GET | `/api/jobs/{id}` | job 状态、当前 run、report 摘要 |
+| POST | `/api/jobs/{id}/messages` | 对话消息；ConversationGraph 路由 |
+| GET | `/api/jobs/{id}/events?after=N` | run 事件增量（SSE 优先，轮询兜底） |
+| GET | `/api/jobs/{id}/result` | UI report JSON |
+| POST | `/api/jobs/{id}/runs` | `{kind: "cfd"\|"rerun", params}` |
+| POST | `/api/runs/{run_id}/cancel` | 取消运行 |
+| POST | `/api/jobs/{id}/process/confirm` | 工艺人工确认；恢复 ReviewGraph |
+| POST | `/api/jobs/{id}/plots` | 自定义图请求；入队 PlotGraph |
+| GET | `/api/jobs/{id}/artifacts/{name}` | 云图/残差图/自定义图/PDF |
+| GET | `/api/health` | OpenFOAM/gmsh/LLM/VL/sandbox 状态 |
 
-阶段：`convert → extract → checks → process → geometry → mesh → solve → post → report`。
+`POST /api/analyze` 保留为兼容别名，内部转发到 `POST /api/jobs`。
 
-SQLite 表 `jobs`；worker 单并发；超时 15 分钟；失败保留日志和中间产物。
+### 11.2 状态
+
+- Job：`draft → intake_running → intake_ready → cfd_running → done`；只做 intake 时停在 `intake_ready`；至少一次 CFD 成功后进入 `done`；`latest_success_run_id` 指向最新成功 run。失败/取消为终态分支，保留上一次成功报告。
+- Run：`queued → running(stage) → done | failed | cancelled`。
+- Review：`pending → confirmed`。
+- `report.cfd` 默认取 `latest_success_run_id`；UI 可按 run 选择历史结果。
+- `kind: "cfd"` 从 `intake_ready` 发起；`kind: "rerun"` 复用 intake/process，改工况/开度/网格后新建 run。
+- 阶段：`convert → extract → checks → process → geometry → mesh → case → solve → post → plot_standard → report`；开度<100% 时 `case/solve` 有 user/reference 两个实例，UI 显示为子阶段；自定义图为独立 `plot` run。
+
+### 11.3 事件
+
+```json
+{"seq": 12, "at": "...", "run_id": "...", "stage": "solve",
+ "type": "log", "title": "Time = 100", "body": "...", "raw": ["..."]}
+```
+
+`type`：`stage | tool | observation | decision | log | progress | interrupt | artifact | done | failed | cancelled`。
+
+### 11.4 存储与并发
+
+- SQLite 表：`jobs`、`runs`、`events`、`reviews`、`artifacts`。
+- “单并发”指重任务信号量：同一时刻只跑一个 OpenFOAM 或一个沙箱；ConversationGraph/ReviewGraph 等轻量图可在同一 event loop 并发恢复，不占重任务槽位。这样 CFD 运行中可以确认工艺。
+- 超时 15 分钟；取消 kill 进程组；失败保留日志和中间产物。
+- 检查点与 jobs 表分离；每个 run 的 `thread_id` 写入 `runs`。
 
 ## 12. UI
 
-在现有 `app/web` 上扩展：
+现有 `app/web` 是 chat-first 原型：左侧会话、中间对话、右侧报告侧栏（图纸/校验/工艺/CFD/过程/JSON）。v1 在这个骨架上接真实 API，不另建分析页。
 
-- 上传 PDF；表单：阀型、DN/PN、开度、介质、温度、入口流量或流速、出口压力、允许压降、最大流速、最小压力裕量、网格等级、批量/工艺选项。
-- 运行后显示阶段进度 + 日志尾部 + 残差图。
-- 报告页：
-  - 顶部：三块状态徽章（图纸 N 个问题 / 工艺 M 条建议 / 水力可行或不可行）。
-  - Tab：图纸 / 校验 / 工艺 / CFD / JSON。
-  - 工艺：路线表/时间线，每步出处；缺失信息；人工审核状态（待复核/已复核+审核人）。
-  - CFD：ΔP、Kv、最大流速、最低压力四个指标；速度/压力云图；残差图；假设。
-  - AI 解读：结论/依据/风险/下一步；标注生成方式；数字与结果卡一致。
-- 保留现有深色模式、响应式、键盘操作。
-- 导出 JSON；PDF 导出可选（v2）。
+- 上传 PDF 或示例 → intake 运行卡（convert/extract/checks/process）→ 抽取卡 → 计划/快捷问题。
+- 对话发起 CFD → 运行卡（geometry/mesh/case/solve/post/report）→ 结果卡（ΔP/Kv/vmax/pmin/σ + 三枚状态徽章）。
+- 结果卡动作：打开报告 / 确认工艺 / 重算。
+- 工艺确认：补缺失项 + 确认人 + 勾选 → `process.review = confirmed`；确认记录持久化。
+- 重算：只跑 CFD，复用抽取和工艺。
+- 自定义图：对话里说“画沿程压力曲线” → PlotGraph 沙箱生成 → 自定义图卡片（图片/脚本/日志/修改要求）。
+- 无 LLM/key 时自定义图入口禁用，提示“需要启用 LLM”；标准图不受影响。
+- 开度 < 100% 时运行卡显示“用户 case”和“100% 参考 case”两个 solve 子阶段。
+- 报告 Tab：图纸 / 校验 / 工艺 / CFD / 过程 / JSON；自定义图作为独立 Tab 或 CFD 页内的“自定义图”区。
+- 抽取状态：`Mock 抽取` / `VL 抽取`；低置信度字段标“待确认”。
+- 介质：v1 只开放水；空气/蒸汽/油显示“暂不支持”。
+- 压力单位：UI 输入 MPa(G)，后端统一转 kPa(abs)；报告同时标单位和基准。
+- 水力 verdict：可行 / 不可行 / 不确定（未收敛），不能只做两态；通过项只统计 ΔP/vmax/pmin，σ 显示为参考值，不计入通过数。
+- 工艺选项（批量/表面处理）v1 只作元数据，UI 标注“仅记录，不参与计算”。
+- 保留深色模式、响应式、键盘操作；导出 JSON。
 
 ### 12.1 演示脚本（3 分钟）
 
-- 0:00–0:30 上传合成样例 PDF，展示参数与完整性检查（外发演示不出现厂商 PDF）。
-- 0:30–1:10 工艺页：路线、关键控制点、缺失信息。
-- 1:10–1:40 填工况（介质、流量、出口压力、开度、允许压降），启动 CFD。
-- 1:40–2:40 展示求解进度/残差，结果页看 ΔP、Kv、云图。
-- 2:40–3:00 讲结论和边界：2D 简化、模板几何、未做实验验证。
+- 0:00–0:30 上传合成样例 PDF，展示抽取与完整性检查（外发演示不出现厂商 PDF）。
+- 0:30–1:10 工艺页：路线、关键控制点、缺失信息；确认工艺。
+- 1:10–2:20 填工况（水、流量、出口压力、开度、允许压降），启动 CFD；展示进度/残差。
+- 2:20–2:50 结果页：ΔP、Kv、云图、verdict；讲 2D 边界。
+- 2:50–3:00 自定义图：让 Agent 画一张沿程压力曲线，展示沙箱脚本与可复现性。
 
 ## 13. 目录与产物
 
 ```text
 app/
-  server.py            FastAPI
-  jobs.py              SQLite + worker
-  pipeline.py          编排
-  extract.py           PDF→PNG + VLM 适配（含 mock）
-  checks.py            图纸规则
-  process/
-    engine.py
-    rules.gate.yaml
-  cfd/
-    geometry.py
-    mesh.py
-    case.py
-    solver.py
-    post.py
-  web/                 现有前端
+  server.py              FastAPI + SSE
+  jobs/
+    store.py             jobs/runs/events/reviews
+    queue.py             enqueue/worker
+  agent/
+    conversation/
+      graph.py           ConversationGraph
+      state.py
+      router.py
+    runs/
+      intake_graph.py
+      cfd_graph.py
+      review_graph.py
+      plot_graph.py
+      state.py
+      events.py
+    llm/
+      client.py
+      prompts.py
+      grounding.py
+    checkpointer.py
+    service.py           RunService
+  engine/                纯工具，不依赖 LangGraph
+    extract.py           PDF→PNG + Extractor(mock/VL)
+    checks.py
+    process/
+      engine.py
+      rules.gate.yaml
+    cfd/
+      geometry.py
+      mesh.py
+      case.py
+      solver.py
+      post.py
+      plot_standard.py
+  web/                   chat-first 前端
 data/standards/gate_valve_dimensions.csv
+sandbox/                 自定义图沙箱镜像/脚本
 configs/cfd.yaml
 tests/
-outputs/jobs/          gitignored
-docs/specs/2026-12-10-valvemind-cfd-process-design.md
+outputs/jobs/<job_id>/
+  input.pdf
+  drawing/page-1.png
+  runs/<run_id>/manifest.json
+  cfd/...
+  plots/...
+  report.json
+  result_card.json
 ```
 
 ## 14. 测试与验收
@@ -382,6 +486,13 @@ docs/specs/2026-12-10-valvemind-cfd-process-design.md
 - v1 不依赖 GPU；参数用 JSON/手工输入。
 - 2D Kv 标注为 2D 等效；未收敛时 verdict 为 inconclusive。
 - LLM 解读数字 grounding；无 LLM 回退模板。
+- LangGraph：router 路由、intake/CFD 子图、interrupt/resume、checkpoint 恢复。
+- 事件流：stage/tool/observation/decision/log/progress 顺序与去重。
+- 报告适配：引擎 `Report` → UI report 形状；verdict 三态；MPa(G)→kPa(abs)。
+- VL 适配：MockExtractor 与 VLExtractor 同契约；低置信度→warn；不向外部发厂商 PDF。
+- 自定义图：PlotGraph 生成脚本→沙箱执行→图片校验；失败重试；越权/网络访问被拒。
+- 开度<100% 时两个 case 都跑；开度=100% 只跑一次；reference 失败不阻断 user verdict。
+- 无 LLM 时自定义图禁用；标准图正常。
 - 外发演示路径只用合成样例；厂商 PDF 不进入 demo 数据目录。
 
 集成：
@@ -391,6 +502,9 @@ docs/specs/2026-12-10-valvemind-cfd-process-design.md
 - 用户改参数（如流量、开度）后结果变化，证明不是写死。
 - 非 PDF/超大文件/非法数值 → 明确报错。
 - 求解失败（故意坏网格/极端参数）→ 状态 failed，日志可见。
+- worker 在 CFD 中途重启 → 从最后一个 checkpoint 恢复，不重复已完成阶段。
+- 工艺确认在 CFD 运行中完成 → 两个 run 互不阻塞，报告状态正确更新。
+- 对话中请求自定义图 → PlotGraph 生成脚本并返回图片；脚本/数据 hash 可在报告追溯。
 
 验收：
 
@@ -398,6 +512,8 @@ docs/specs/2026-12-10-valvemind-cfd-process-design.md
 - 报告明确区分“水力可行”和“制造建议”。
 - 每条工艺步骤有出处；每个假设可见。
 - 不泄露 token/客户数据；厂商 PDF 不离开本机。
+- chat-first UI 能完成“上传 → 抽取 → 工艺确认 → CFD → 自定义图”全流程。
+- 未收敛时 UI 显示“不确定”，不显示“可行”；标准图与自定义图有明确标识。
 
 ## 15. 风险与应对
 
@@ -412,19 +528,25 @@ docs/specs/2026-12-10-valvemind-cfd-process-design.md
 | 运行时间长 | 异步 + 进度；coarse 默认；单并发 |
 | 许可 | 厂商 PDF 仅内部；不上传外部；不再分发 |
 | 注入/越权 | 数值校验；subprocess 列表参数；文件名白名单；路径隔离 |
+| LangGraph 复杂度 | 只把编排放图里，工具保持纯函数；先 2 个子图，不上多 Agent |
+| 检查点并发/损坏 | v1 单 worker + SQLite；多 worker 换 Postgres；checkpoint 与 jobs 分表 |
+| 沙箱逃逸/注入 | 无网络、只读输入、非 root、资源限制；Docker/gVisor；脚本/数据 hash 留痕 |
+| LLM 生成绘图代码不稳定 | 数据 manifest + 模板 + 重试 3 次；标准图不走 LLM |
+| 长任务恢复后重复副作用 | run manifest + 产物检查；节点幂等；失败可重跑 |
 
 ## 16. 阶段计划
 
 | 阶段 | 内容 | 预估 |
 |---|---|---|
-| P0 | 契约、样例数据、2D 几何/网格原型 | 2–3 天 |
-| P1 | OpenFOAM case、求解、后处理、网格无关性 | 3–4 天 |
-| P2 | 工艺规则引擎 + 闸阀规则初版 | 2 天 |
-| P3 | FastAPI 任务、PDF 转图、抽取适配（含 mock） | 2 天 |
-| P4 | Web UI：表单、进度、报告三块 | 2–3 天 |
-| P5 | 测试、演示脚本、文档 | 2 天 |
+| P0 | 契约、报告适配、样例数据、2D 几何/网格原型 | 3 天 |
+| P1 | LangGraph 骨架：Conversation/Intake/Cfd/Review；SQLite 检查点；事件流 | 3–4 天 |
+| P2 | OpenFOAM case、求解、后处理、标准图、网格无关性 | 3–4 天 |
+| P3 | 工艺规则引擎 + 闸阀规则初版 + 人工确认 | 2 天 |
+| P4 | FastAPI/worker/SSE + chat-first UI 接线 | 3 天 |
+| P5 | 自定义图沙箱 + VL 适配接口（mock/VL 切换） | 2–3 天 |
+| P6 | 测试、演示脚本、验收文档 | 2 天 |
 
-合计约 2 周；CFD 环境搭建和网格调参是主要不确定项。
+合计约 3 周；LangGraph 长任务恢复、沙箱和 CFD 网格调参是主要不确定项。
 
 ## 17. 已由我决定的事项
 
@@ -439,6 +561,11 @@ docs/specs/2026-12-10-valvemind-cfd-process-design.md
 - LLM 只解读结构化结果卡；无 LLM 回退模板；数字必须 grounding。
 - 工艺规则人工审核，规则文件带 `review_status`/`reviewed_by`。
 - v1 验收用合成 GB/T PN 样例；ASME/API Class 真实 PDF 仅内部，范围图 DN 选择留到 v1.1。
+- 编排层用 LangGraph；对话图与长任务图分离；v1 单 worker + SQLite 检查点。
+- VL 模型定位 `IntakeGraph.extract`；v1 mock，v2 切 VL；VL 不参与 CFD/工艺判定。
+- 标准报告图确定性生成；自定义图 Agent 生成脚本 + 沙箱执行。
+- UI v1 只开放水；verdict 三态；工艺选项仅元数据。
+- 后端报告形状对齐 chat-first UI；引擎模型与 UI 形状之间加适配层。
 
 ## 18. 已确认（2026-12-10）
 
@@ -448,4 +575,472 @@ docs/specs/2026-12-10-valvemind-cfd-process-design.md
 4. **演示材料**：外发演示只用合成样例；厂商 PDF 不录制、不截图、不外发。
 5. **LLM**：只解读结构化结果卡，不接收 PDF/图像；无 LLM 回退模板；生成文本做数字 grounding。
 
-待定：工艺规则审核人；LLM 供应商/API key（可先不接）。
+待定：工艺规则审核人；LLM 供应商/API key（自定义图需要；不配则只跑标准图）。
+
+---
+
+## 19. 架构修订：LangGraph、VL 与自定义图（2026-12-10）
+
+### 19.1 修订范围
+
+本次修订把 §5 的单线 pipeline 升级为 LangGraph 编排，并明确三件事：
+
+1. **编排**：对话图与长任务图分离；检查点、事件流、人工中断、子图协作。
+2. **VL 模型**：只放在 `IntakeGraph.extract`，负责图纸→结构化字段；v1 仍 mock。
+3. **自定义图**：标准报告图确定性生成；自定义图由 Agent 生成脚本，在沙箱执行。
+
+不改：2D CFD 数值方法、工艺规则内容、外发合规、LLM 只接收结构化结果卡的边界。
+
+### 19.2 分层
+
+```text
+API（FastAPI）
+  - 入队 / 查询 / SSE / 静态资源
+  - 不跑长任务
+Worker（单并发）
+  - 取 run，graph.astream
+  - 写事件、artifact、run manifest
+LangGraph
+  - ConversationGraph / IntakeGraph / CfdGraph / ReviewGraph / PlotGraph
+Checkpointer
+  - SQLite v1 / Postgres later
+Artifacts
+  - outputs/jobs/<job_id>/
+```
+
+- API 与 worker 可以是同一进程的不同任务，但 v1 建议分开进程/容器；CFD 长任务不占 API event loop。
+- “单并发”指重任务信号量：同一时刻只跑一个 OpenFOAM 或一个沙箱；Conversation/Review 等轻量图可并发恢复，不占重任务槽位。这样 CFD 运行中可以确认工艺。
+- 事件表/事件总线是 UI 运行卡的唯一数据源；UI 不再自己模拟阶段。
+
+### 19.3 图设计
+
+#### ConversationGraph
+
+- 作用：对话、路由、发起 run、回答问题；不执行长任务。
+- State：`messages`、`job_id`、`active_run_id`、`intent`、`pending`、`last_report`、`error`。
+- 节点：
+  - `router`：规则优先；LLM 结构化输出兜底。Intent 枚举：`upload`、`ask_report`、`start_cfd`、`rerun`、`confirm_process`、`custom_plot`、`export`、`clarify`。
+  - `answer`：基于 report/result card 回答；数字 grounding；模板兜底。
+  - `clarify`：缺参数时追问。
+  - `start_run`：只入队，不等待；返回 run 卡片。
+  - `review`：入队 ReviewGraph；不阻塞对话。
+  - `export`：返回 JSON/artifact 链接。
+
+#### IntakeGraph
+
+```text
+convert → extract → checks → process → END
+```
+
+- `convert`：PDF → PNG 300 DPI，记录页数、文件 hash。
+- `extract`：`Extractor` 协议；mock 或 VL；输出 `DrawingData` + confidence + evidence。
+- `checks`：确定性规则。
+- `process`：YAML 规则引擎；输出 route、missing、risks、assumptions。
+- 每个节点发事件并 checkpoint。
+
+#### CfdGraph
+
+```text
+geometry → mesh → case → solve → post → plot_standard → report → END
+```
+
+- `geometry`：标准表 + 用户覆盖；2D 中截面多边形。
+- `mesh`：gmsh；physical groups `inlet/outlet/wall/gate/frontAndBack`。
+- `case`：OpenFOAM 字典 + `gmshToFoam`。
+- `solve`：`simpleFoam`；长节点；逐行流式日志；超时/取消。
+- 用户开度 < 100% 时，`case/solve` 跑两次：用户 case 与 100% 参考 case；共享 geometry/mesh，结果写 `cfd/user/`、`cfd/reference/`。参考 case 失败不阻断用户 case 的 verdict；100% Kv 标 unavailable/partial。
+- `post`：ΔP/Kv/vmax/pmin/σ；写 `fields.npz/vtk`、`centerline.csv`、`metrics.json`、`data_manifest.json`。
+- `plot_standard`：确定性速度/压力/残差图；不接受 LLM 现场代码。
+- `report`：组装引擎 `Report`、`result_card.json`、UI report。
+- 每个节点幂等；写 `runs/<run_id>/manifest.json`。
+
+#### ReviewGraph
+
+```text
+review → interrupt(pending) → resume(values) → apply_review → END
+```
+
+- `interrupt` 携带缺失项、当前路线、待补字段。
+- 恢复用 `Command(resume={...})`。
+- `apply_review` 更新 `process.rows` 与 `process.review`，写审计字段。
+- 独立 thread，不阻塞 CFD。
+- `interrupt` 之前的代码在恢复时会重新执行；副作用必须幂等或放到 `interrupt` 之后。
+
+#### PlotGraph（自定义图）
+
+```text
+plan → generate_script → sandbox_exec → validate → describe → END
+                         ↑                 │
+                         └── retry < 3 ────┘
+```
+
+- `plan`：解析用户要求，检查 `data_manifest.json` 是否有可用数据。
+- `generate_script`：LLM 生成自包含 matplotlib 脚本；输入 `INPUT_DIR`，输出 `OUTPUT_DIR`。
+- `sandbox_exec`：受限容器执行；返回 stdout/stderr。
+- `validate`：图片存在、尺寸合理、未写越界文件。
+- 失败最多重试 3 次，把 stderr 回给模型。
+- `describe`：解释图、标注“自定义图 · 沙箱生成”。
+
+### 19.4 State 契约
+
+```python
+import operator
+from typing import Annotated, TypedDict
+from langgraph.graph.message import add_messages
+
+
+class ConversationState(TypedDict):
+    messages: Annotated[list, add_messages]
+    job_id: str
+    active_run_id: str | None
+    intent: str | None
+    pending: dict | None
+    last_report: dict | None
+    error: str | None
+
+
+class RunState(TypedDict):
+    job_id: str
+    run_id: str
+    kind: str                     # intake | cfd | rerun
+    stage: str
+    progress: int
+    params: dict
+    drawing: dict
+    extraction: dict
+    checks: list[dict]
+    process: dict
+    cfd: dict
+    report: dict
+    events: Annotated[list[dict], operator.add]
+    artifacts: dict
+    error: str | None
+
+
+class PlotState(TypedDict):
+    job_id: str
+    request: str
+    data_manifest: dict
+    script: str
+    attempt: int
+    stdout: str
+    stderr: str
+    image_path: str | None
+    error: str | None
+    explanation: str | None
+```
+
+- `events` 用 reducer 追加；每个事件有 `seq`、`at`、`run_id`、`stage`、`type`。
+- 子图使用同一 `RunState` 的核心字段，避免未来子任务协作时状态形状分裂。
+
+### 19.5 长任务、检查点与事件流
+
+**thread_id**
+
+- Conversation：`job_id`
+- Intake：`job_id:intake:run_id`
+- CFD：`job_id:cfd:run_id`
+- Review：`job_id:review:review_id`
+- Plot：`job_id:plot:plot_id`
+
+**检查点**
+
+- v1：`SqliteSaver`；多 worker/生产：`PostgresSaver`。
+- 每个阶段节点结束 checkpoint；`runs` 表保存 `thread_id`、`checkpoint_id`。
+- worker 重启后：
+  `graph.ainvoke(None, config={"configurable": {"thread_id": thread_id}})`。
+- 外部副作用幂等：`manifest.json` 记录阶段状态/产物 hash；恢复时跳过已完成阶段。
+
+**取消与超时**
+
+- `cancel_requested` 写 DB；节点检查后抛 `CancelledError`。
+- `solve` 用 `asyncio.wait_for` + 进程组 kill；超时 15 分钟。
+- 失败/取消保留已有产物；可从最后 checkpoint 重试。
+
+**事件流**
+
+```python
+from langgraph.config import get_stream_writer
+
+writer = get_stream_writer()
+writer({"type": "stage", "stage": "solve", "status": "running"})
+writer({"type": "log", "stage": "solve", "line": "Time = 100 ..."})
+```
+
+worker：
+
+```python
+async for chunk in graph.astream(
+    input, config, stream_mode=["custom", "updates"]
+):
+    await event_bus.publish(chunk)
+```
+
+API 以 SSE 读 event bus/DB，推给 UI；断线可用 `after=seq` 续传。
+
+### 19.6 人工中断与工艺确认
+
+- ReviewGraph 的 `interrupt` payload：
+
+```json
+{
+  "type": "process_review",
+  "job_id": "...",
+  "missing": [
+    {"key": "heat", "label": "热处理制度"},
+    {"key": "ndt", "label": "NDT 抽检比例"},
+    {"key": "ra", "label": "密封面粗糙度"}
+  ],
+  "route": [...]
+}
+```
+
+- UI 显示审批卡；提交后调用 `POST /api/jobs/{id}/process/confirm`。
+- 后端用 `Command(resume={"reviewer": "...", "values": {...}, "note": "...", "ack": true})` 恢复图。
+- `apply_review` 写入：
+  - `process.rows[].status = filled`
+  - `process.rows[].filled = value`
+  - `process.review = {status: "confirmed", reviewer, confirmedAt, note, filled}`
+- 审计：checkpoint id、reviewer、时间、补值、原始缺失项。
+- ReviewGraph 独立 thread；CFD 运行中也能确认工艺，两者不阻塞。
+
+### 19.7 子任务协作演进
+
+- v1：一个 ConversationGraph + Intake/Cfd/Review/Plot 子图；每个子图独立编译、独立检查点。
+- v1.1：加 `SupervisorGraph`，把子图当专业 Agent 调度；共享 `messages`/`RunState`。
+- v2：需要并行工况/多方案对比时，用 LangGraph `Send` 做 fan-out + map-reduce。
+- 不在一开始引入多个自治 LLM Agent；先让子图确定、可测、可复用。
+
+### 19.8 VL 模型的位置
+
+**唯一位置：`IntakeGraph.extract`。**
+
+```text
+PDF → convert（300 DPI PNG）→ extract（VL）→ DrawingData + confidence + evidence
+```
+
+- `Extractor` 协议：
+
+```python
+class Extractor(Protocol):
+    def extract(self, page_png: Path) -> ExtractionResult: ...
+```
+
+- `MockExtractor`：v1 使用，返回示例/手工 JSON；UI 标“Mock 抽取”。
+- v1 数据优先级：显式 `AnalyzeRequest.drawing_data`（手工/JSON）> 内置合成样例。上传 PDF 在 v1 只做预览/留档，不解析内容；非样例 PDF 不做自动抽取，UI 必须标注“Mock 抽取/示例数据”或要求用户提供 `drawing_data`，不能用样例冒充上传图纸。
+- `VLExtractor`：调用本地 vLLM/SGLang 或远程 OpenAI-compatible VLM；UI 标“VL 抽取”。
+- 切换用配置（如 `VALVEMIND_EXTRACTOR=mock|vl`），不改图结构。
+
+**模型部署**
+
+```text
+API/worker → HTTP → vision 容器
+                      ├─ Qwen3-VL-4B-Instruct
+                      ├─ LoRA adapter
+                      └─ vLLM / SGLang
+```
+
+- 本地 GPU：vLLM/SGLang 提供 OpenAI-compatible 接口。
+- 无 GPU：远程 VLM API；但厂商 PDF 不得外发，只用合成样例。
+- LoRA 由 serving 层加载；业务代码记录 `model`、`adapter`、`prompt_version`。
+
+**输出证据**
+
+```json
+{
+  "drawing_data": {"...": "..."},
+  "confidence": {"valve.dn": 0.97, "bom[4].material": 0.71},
+  "evidence": {"bom[4].material": {"page": 1, "bbox": [120, 880, 360, 910]}},
+  "warnings": ["D1 公差缺失", "填料规格不完整"]
+}
+```
+
+- 低置信度字段 → checks warn / UI“待确认”；人工修正写回 `DrawingData`。
+- VL 不参与 CFD、工艺规则、最终 verdict、叙述结论。
+- 厂商 PDF 只内部测试；不训练、不转发、不截图；外发演示只用合成样例。
+
+### 19.9 自定义图与沙箱
+
+**标准图 vs 自定义图**
+
+| 类型 | 生成方式 | 是否进官方报告 | 标识 |
+|---|---|---|---|
+| 标准报告图 | `plot_standard` 确定性模板 | 是 | 标准图 |
+| 对比图 | 模板 + 工况列表 | 是 | 标准图 |
+| 自定义图 | `PlotGraph` + 沙箱 | 否，作为附加 artifact | 自定义图 · 沙箱生成 |
+
+**数据 manifest**
+
+`post` 输出 `data_manifest.json`，告诉 LLM 有哪些文件/列/单位：
+
+```json
+{
+  "meta": {"dn": 150, "opening_pct": 100, "fluid": "water", "outlet_pressure_kpa_abs": 300},
+  "files": {
+    "centerline.csv": {"columns": ["x_m", "y_m", "p_pa", "u_m_s"], "rows": 1200},
+    "fields.npz": {"arrays": ["x", "y", "p", "U"]},
+    "metrics.json": {"dp_kpa": 4.2, "kv_2d": 878, "vmax_m_s": 3.1}
+  },
+  "patches": ["inlet", "outlet", "wall", "gate"],
+  "units": {"p": "Pa", "U": "m/s", "x": "m"}
+}
+```
+
+**沙箱契约**
+
+```text
+INPUT_DIR  = /sandbox/input   只读
+OUTPUT_DIR = /sandbox/output  可写
+TIMEOUT    = 60s
+CPU        = 2
+MEM        = 1 GB
+NETWORK    = 无
+USER       = 非 root
+LIBS       = numpy, pandas, matplotlib, scipy, meshio
+```
+
+- Docker 起步；对不可信外部用户用 gVisor/Firecracker。
+- 禁止 shell、网络、写输入目录、读宿主机。
+- 脚本、数据 hash、库版本、模型/prompt 版本写入 provenance。
+
+**边界**
+
+- 自定义图依赖 LLM 生成脚本；无 LLM/key 时自定义图不可用，UI 显示“需要启用 LLM”；标准图不受影响。v1 不提供模板兜底。
+- 自定义图只能读取后处理数据，不能改 OpenFOAM case、不能改原始数据、不能伪造云图。
+- 自定义脚本算出的新指标标“自定义分析”，不进入官方 ΔP/Kv 结论。
+- 标准报告图仍由 `plot_standard` 生成，保证可重复和可测试。
+
+**UI**
+
+- 对话中出现“自定义图”卡片：图片、脚本、日志、修改要求、下载。
+- 报告增加“自定义图”区/Tab；每张图带用户请求、脚本、数据来源、模型版本。
+- 标准 CFD 页只放标准图，自定义图不混入。
+
+### 19.10 UI report 契约与适配
+
+**UI report 形状**
+
+```json
+{
+  "job": {"id": "...", "title": "...", "status": "...", "mode": "mock|real",
+          "current_run_id": "...", "latest_success_run_id": "..."},
+  "extraction": {"meta": {}, "valve": {}, "bom": [], "dimensions": [], "notes": []},
+  "checks": [
+    {"id": "C-01", "title": "...", "severity": "pass|warn|error",
+     "detail": "...", "source": "...", "rule": "...", "expected": "...", "actual": "..."}
+  ],
+  "process": {
+    "rows": [
+      {"step": 30, "name": "热处理", "param": "...",
+       "source": {"type": "rule", "label": "规则 R-07"},
+       "status": "have|missing|filled", "missingKey": "heat",
+       "missingLabel": "热处理制度", "filled": "..."}
+    ],
+    "review": {"status": "pending|confirmed", "reviewer": null, "confirmedAt": null, "note": "", "filled": {}},
+    "missing": [{"key": "heat", "step": 30, "label": "热处理制度", "hint": "...", "value": ""}]
+  },
+  "cfd": {
+    "status": "none|running|ok|failed",
+    "params": {},
+    "metrics": {"deltaP": 4.2, "kv": 878, "kv_100pct": 878, "kv_user": 878,
+                "q_2d": 0.05, "d_char": 0.135, "vmax": 3.1, "pmin": 298.9,
+                "sigma": 61.8, "inletV": 2.83},
+    "limits": {"dp": 50, "vmax": 4.0, "pmin": 12.34, "sigma_reference": 1.5, "sigma_is_criterion": false},
+    "checks": [{"key": "dp", "ok": true, "text": "..."}],
+    "verdict": {"state": "feasible|infeasible|inconclusive", "feasible": true,
+                "label": "水力可行", "failures": [],
+                "criteria": ["dp", "vmax", "pmin"]},
+    "solver": {"name": "simpleFoam", "turbulence": "kOmegaSST", "mesh": "...",
+               "iterations": 620, "residual": "8.4e-5", "time": "..."},
+    "images": {"velocity": "...", "pressure": "...", "residuals": "..."},
+    "assumptions": [],
+    "boundaries": []
+  },
+  "custom_plots": [
+    {"id": "plot-1", "request": "...", "image": "...", "script": "...",
+     "provenance": {"model": "...", "prompt_version": "...", "data_hash": "...", "script_sha256": "..."}}
+  ],
+  "trace": [],
+  "log": [],
+  "duration": 0
+}
+```
+
+- `metrics.kv` 是 100% 开度标题值；`kv_user` 是用户开度值。开度=100% 时两者相同。
+
+**引擎形状与映射**
+
+引擎内部沿用 §7 的 `Report`：`checks[].level`、`process.route`、`cfd.results.dp_kpa/kv_100pct`。新增 `app/ui_schema.py` 做适配，不改 UI：
+
+| 引擎 | UI |
+|---|---|
+| `checks[].level` | `checks[].severity` |
+| `process.route[].stage` / `operation` | `process.rows[].name` / `param` |
+| `process.missing_info` | `process.missing` |
+| `process.review_status/reviewed_by` | `process.review.status/reviewer` |
+| `cfd.results.dp_kpa` | `cfd.metrics.deltaP` |
+| `cfd.results.kv_100pct` | `cfd.metrics.kv` / `kv_100pct` |
+| `cfd.results.kv_user_opening` | `cfd.metrics.kv_user` |
+| `cfd.results.q_2d_m2_s` | `cfd.metrics.q_2d` |
+| `cfd.results.d_char_m` | `cfd.metrics.d_char` |
+| `cfd.results.max_velocity_m_s` | `cfd.metrics.vmax` |
+| `cfd.results.min_pressure_kpa_abs` | `cfd.metrics.pmin` |
+| `cfd.results.cavitation_index` | `cfd.metrics.sigma` |
+| `cfd.verdict.hydraulic_feasible` | `cfd.verdict.state/feasible` |
+| `narration.text` | 对话消息，不进 report |
+
+- 单位：UI 的 MPa(G) → 后端 kPa(abs)；适配层统一转换，report 标 `unit`/`datum`。
+- `hydraulic_feasible=null` → UI `state=inconclusive`、`feasible=null`，显示“不确定/未收敛”。
+- checks 的 `error` 也要渲染；UI 不能只认 `pass/warn`。
+
+### 19.11 API 与事件补充
+
+- 对话：`POST /api/jobs/{id}/messages` → `{text}`；ConversationGraph 路由。
+- 自定义图：`POST /api/jobs/{id}/plots` → `{request}`；PlotGraph 入队。
+- 事件：`GET /api/jobs/{id}/events?after=N`；SSE 优先，轮询兜底。
+- 事件类型：`stage | tool | observation | decision | log | progress | interrupt | artifact | done | failed | cancelled`。
+- `interrupt` 事件驱动 UI 审批卡；`artifact` 事件驱动图片/脚本加载。
+
+### 19.12 测试补充
+
+- ConversationGraph：意图路由、澄清、发起 run、回答不阻塞。
+- IntakeGraph：mock/VL 同契约；低置信度→warn；不向外部发厂商 PDF。
+- CfdGraph：节点幂等；manifest；checkpoint 恢复；solver 超时/取消。
+- ReviewGraph：`interrupt`/`Command(resume=...)`；审计字段；CFD 并行不阻塞。
+- PlotGraph：脚本生成→沙箱执行→图片校验；失败重试；网络/越权被拒。
+- 双 case：开度<100% 跑 user + 100% reference；开度=100% 只跑一次；reference 失败不阻断 user verdict。
+- 无 LLM：自定义图不可用（UI 禁用/API 明确错误），标准图正常。
+- 事件流：顺序、去重、断线续传。
+- 报告适配：引擎 → UI 形状；单位换算；verdict 三态。
+- E2E：上传 → 抽取 → 工艺确认 → CFD → 标准图 → 自定义图 → 导出。
+
+### 19.13 风险与取舍
+
+| 风险 | 取舍/应对 |
+|---|---|
+| LangGraph 复杂度 | 只把编排放图里；工具纯函数；先 2 个子图，不上多 Agent |
+| 检查点并发/损坏 | v1 单 worker + SQLite；多 worker 换 Postgres；checkpoint 与 jobs 分表 |
+| 长任务恢复后重复副作用 | run manifest + 产物检查；节点幂等；失败可重跑 |
+| 沙箱逃逸/注入 | 无网络、只读输入、非 root、资源限制；Docker/gVisor；脚本/数据 hash 留痕 |
+| LLM 生成绘图代码不稳定 | 数据 manifest + 模板 + 重试 3 次；标准图不走 LLM |
+| VL 合规 | 厂商 PDF 只内部；不训练/不转发；外发只用合成样例 |
+| 报告形状分裂 | 引擎模型与 UI 形状加适配层；契约测试钉住 |
+
+### 19.14 本次修订决定
+
+1. 编排层用 LangGraph；对话图与长任务图分离。
+2. v1 单 worker + SQLite 检查点；API 只入队/查询/SSE。
+3. ReviewGraph 独立 thread；工艺确认与 CFD 互不阻塞。
+4. 子任务协作先用子图；supervisor 与 `Send` 留到 v1.1。
+5. VL 模型定位 `IntakeGraph.extract`；v1 mock，v2 切 VL。
+6. 标准报告图确定性生成；自定义图 Agent 生成脚本 + 沙箱执行。
+7. UI v1 只开放水；verdict 三态；工艺选项仅元数据。
+8. 后端报告形状对齐 chat-first UI；引擎模型与 UI 形状之间加适配层。
+9. 2D Kv 的特征深度取 `d_seat`；缺失时 0.9D 并写入 assumptions。
+10. σ 仅作诊断/参考，不进入 `hydraulic_feasible`；verdict 只用 ΔP/vmax/pmin。
+11. API 压力字段固定为 `outlet_pressure_kpa_abs`；UI 负责 MPa(G)→kPa(abs)。
+12. “单并发”只限 OpenFOAM/沙箱重任务；Conversation/Review 可并发恢复。
+13. Job 终态与 `report.cfd` 取 `latest_success_run_id`；`cfd`/`rerun` 语义见 §11.2。
+14. v1 mock 抽取只对合成样例/显式 `drawing_data`；上传 PDF 不解析。
+15. 用户开度 < 100% 时同时跑用户 case 和 100% 参考 case；开度=100% 时只跑一次；参考 case 失败不阻断用户 case verdict。
+16. 无 LLM/key 时自定义图不可用，不做模板兜底；标准图不受影响。
