@@ -23,6 +23,7 @@
 - ΔP 取阀体进出口监测面；Kv 标“2D 等效”，特征深度 `d_char = d_seat`（缺失时 0.9D）；标题 Kv 用 100% 开度。
 - σ 仅作诊断/参考，不进入 `hydraulic_feasible`；verdict 只用 ΔP、vmax、pmin。
 - 编排用 LangGraph；对话图与长任务图分离；v1 单 worker + SQLite 检查点；单并发只限 OpenFOAM/沙箱重任务。
+- Agent 自主度 = L1 引导式：LLM 只做意图路由、参数提取/校验、追问、解释和引用；不自主多步规划、不自动扫参/跑多组 CFD、不改几何/求解器/官方 verdict。
 - 工艺规则人工审核；规则文件带 `review_status`/`reviewed_by`；ReviewGraph 独立 thread，不阻塞 CFD。
 - 标准报告图由确定性 `plot_standard` 生成；自定义图由 LLM 生成脚本 + 沙箱执行；无 LLM/key 时自定义图不可用。
 - LLM 只接收结构化结果卡与工艺/检查摘要，不接收 PDF/图像；生成文本做数字 grounding；无 LLM 回退模板。
@@ -40,6 +41,7 @@
 - `opening_pct` 为 0 或越界：请求必须 422，不能生成退化网格；Task 1/3 的 `test_rejects_opening_zero`、`test_rejects_opening_over_100` 钉住。
 - 参考 case 失败：用户 case 的 verdict 仍有效，100% Kv 标 unavailable/partial；Task 9 的 `test_reference_failure_does_not_block_user_verdict` 钉住。
 - LLM 编造数字：grounding 失败必须回退模板；Task 11 的 `test_hallucinated_number_falls_back_to_template` 钉住。
+- LLM 越权：单条消息自动触发多组 CFD/扫参，或自定义图写回官方 verdict；Task 11 的 `test_conversation_graph_enqueues_at_most_once` 钉住路由侧，Task 14 的 `test_plot_graph_generates_image` 钉住 PlotGraph 只产出图像。
 - 外发演示/案例/知识库泄露厂商或内部数据：demo 目录只允许合成样例；公开检索只返回 synthetic/public；Task 16/17/18 的 `test_demo_dir_contains_only_synthetic_sample`、`test_internal_case_not_in_public_search`、`test_public_only_filters_internal_docs` 钉住。
 - 知识库无命中编造条款：无命中必须说“未收录”；Task 19 的 `test_no_hit_does_not_invent_clause` 钉住。
 
@@ -949,11 +951,11 @@ class FakeRunService:
         return "run-1"
 
 
-def test_conversation_graph_enqueues_without_blocking():
+def test_conversation_graph_enqueues_at_most_once():
     service = FakeRunService()
     graph = build_conversation_graph(checkpointer=None, run_service=service)
     state = graph.invoke({"job_id": "j", "messages": [("user", "算一下水力")], "events": []})
-    assert service.calls
+    assert len(service.calls) == 1
     assert state["last_action"] == "start_cfd"
 ```
 
@@ -969,7 +971,7 @@ Expected: FAIL，模块不存在。
 - [ ] **Step 3: 实现路由、对话图与叙述**
 
 `router.py` 规则优先：识别“算/分析/CFD”→`start_cfd`；识别“重算/改开度”→`rerun`；识别“确认工艺”→`confirm_process`；识别“画/图”→`custom_plot`；缺参数→`clarify`；否则 `answer`。LLM 兜底用结构化输出，校验失败回退规则。
-`graph.py` 节点：`router`、`answer`、`clarify`、`start_run`、`review`、`export`；`start_run` 只调用 `run_service.enqueue`，不等待。
+`graph.py` 节点：`router`、`answer`、`clarify`、`start_run`、`review`、`export`；`start_run` 只调用 `run_service.enqueue`，不等待。L1 边界：每条消息只选一个 intent、最多 enqueue 一次；不得自动循环/扫参；缺参必须 `clarify`，不得猜默认值。
 `narrate.py` 复用旧计划 Task 8 的实现：只发结果卡/工艺/检查摘要，数字 grounding，失败回退模板。
 
 - [ ] **Step 4: 运行测试确认通过**
@@ -1199,7 +1201,7 @@ Expected: FAIL，模块不存在。
 
 - [ ] **Step 3: 实现 PlotGraph 与沙箱 runner**
 
-`PlotGraph`：`plan`→`generate_script`→`sandbox_exec`→`validate`→`describe`；失败最多 3 次；无 LLM 直接 `error="llm_unavailable"`。
+`PlotGraph`：`plan`→`generate_script`→`sandbox_exec`→`validate`→`describe`；失败最多 3 次；无 LLM 直接 `error="llm_unavailable"`。L1 边界：只在用户显式请求时触发；一次请求只生成/执行一个脚本；不自动多轮探索；输出只写 `custom_plots`，不写回 `Report.cfd`/`verdict`。
 `sandbox/runner.py` 构建 Docker 命令：`--network none`、`--read-only`、`-v input:/sandbox/input:ro`、`-v output:/sandbox/output`、`--memory 1g`、`--cpus 2`、`--pids-limit 128`、非 root。
 `sandbox/Dockerfile` 安装 `numpy pandas matplotlib scipy meshio`，入口 `python /runner/run.py`。
 
@@ -1626,6 +1628,7 @@ git commit -m "feat(valvemind): add grounded knowledge RAG answers"
 - 旧计划纯工具（几何/网格/case/post/LLM）→ Task 6/7/8/11。
 - 案例记忆与相似案例检索（v1.1）→ Task 17。
 - 知识库入库、混合检索与 RAG 引用（v1.2）→ Task 18/19。
+- L1 自主度边界（不自动多步/扫参/改官方 verdict）→ Task 11/14。
 
 **Type consistency:** `CfdResults.q_2d_m2_s/d_char_m/kv_100pct_available` 在 Task 1/8/9 一致；`RunState.events` 在 Task 2/5/9/12 一致；`ProcessResult.review_*` 在 Task 1/10 一致；`to_ui_report` 字段与 Task 13 UI 一致；`CaseCard`/`CaseHit` 字段与 Task 17 一致；`KnowledgeDoc`/`KnowledgeChunk`/`KnowledgeHit` 字段与 Task 18/19 一致。
 

@@ -252,7 +252,7 @@ Artifacts: outputs/jobs/<job_id>/
 
 ## 9. 制造工艺分析
 
-规则文件：`app/process/rules.gate.yaml`（v1 只含闸阀，其他阀型后续加）。
+规则文件：`app/engine/process/rules.gate.yaml`（v1 只含闸阀，其他阀型后续加）。
 
 结构示例：
 
@@ -1079,6 +1079,30 @@ LIBS       = numpy, pandas, matplotlib, scipy, meshio
 16. 无 LLM/key 时自定义图不可用，不做模板兜底；标准图不受影响。
 17. v1.1 增加案例检索：只索引结构化案例卡，不索引原始 PDF；内部/厂商案例不进入公开检索。
 18. v1.2 增加知识库 RAG：授权/公开文档入库、混合检索、引用 grounding；不替代规则/CFD。
+19. Agent 自主度 = L1 引导式：LLM 只做意图路由、参数提取/校验、追问、结果解释和引用；CFD/工艺/verdict 确定性；不自主多步规划、不自主跑多组 CFD、不改几何/求解器。
+
+### 19.15 自主度：L1 引导式（2026-12-10）
+
+**LLM 可以做：**
+
+- 识别用户意图：提问、发起 CFD、重算、确认工艺、导出、自定义图。
+- 从自然语言提取工况参数，并用 Pydantic 校验；缺参则追问。
+- 从固定工具菜单选择一个动作；不能自己发明工具。
+- 解释当前报告/结果卡；引用知识库/案例时带出处。
+- 建议下一步，但需要用户确认。
+
+**LLM 不可以做：**
+
+- 自主多步规划、循环跑多组 CFD、自动扫参。
+- 改几何/工艺参数做优化。
+- 改 OpenFOAM case、求解器或后处理代码。
+- 改官方 `hydraulic_feasible`/Kv/ΔP。
+- 绕过工艺人工确认。
+- 在沙箱外执行代码。
+
+**工具菜单（v1）：** `answer`、`clarify`、`start_cfd`、`rerun`、`confirm_process`、`custom_plot`、`export`；v1.1/v1.2 增加 `search_cases`、`search_knowledge`。
+
+**L2 ExplorerAgent 不在 v1/v1.1 范围。** 如果以后要开放自主多步分析，单独加：预算/步数限制、CFD 排队与审批、`exploratory` 结果命名空间、全程 trace；不得污染官方报告。
 
 ---
 
