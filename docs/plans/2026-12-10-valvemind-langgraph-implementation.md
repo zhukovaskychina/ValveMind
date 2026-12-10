@@ -12,6 +12,8 @@
 
 **Execution note:** 旧计划 `docs/plans/2026-12-10-valvemind-cfd-process.md` 的 Task 1–2 已完成（提交 `637d9cf`、`2d82de7`）。本计划取代旧计划 Task 9–12，并重排 Task 3–8；旧计划中的纯工具测试可以直接复用，本文只列接口与新增测试。
 
+**v1 scope（2026-12-10）：** 先执行 Task 1–13 + 16（核心切片）；Task 14（自定义图）与 Task 15（VL 适配）顺延到 v1.1，不阻塞 v1 验收。
+
 ## Global Constraints
 
 - v1 不接 GPU/VLM 自动抽取；`extract` 节点保留 VL 适配接口，默认 `MockExtractor`。
@@ -1134,7 +1136,7 @@ git commit -m "feat(valvemind): wire chat-first UI to job API"
 
 ---
 
-### Task 14: 自定义图 PlotGraph 与沙箱
+### Task 14 (v1.1): 自定义图 PlotGraph 与沙箱
 
 **Files:**
 - Create: `app/agent/runs/plot_graph.py`、`sandbox/Dockerfile`、`sandbox/runner.py`
@@ -1219,7 +1221,7 @@ git commit -m "feat(valvemind): add custom plot graph and sandbox"
 
 ---
 
-### Task 15: VL 抽取适配
+### Task 15 (v1.1): VL 抽取适配
 
 **Files:**
 - Modify: `app/engine/extract.py`
