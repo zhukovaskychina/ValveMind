@@ -4,7 +4,7 @@
 
 **Goal:** 把已批准的 LangGraph 架构落地：chat-first Agent 通过对话发起 intake/CFD/工艺确认/自定义图，长任务可检查点恢复，报告对齐现有 UI。
 
-**Architecture:** FastAPI 只入队/查询/SSE；单并发 worker 跑 LangGraph。ConversationGraph 负责路由；IntakeGraph 做 convert/extract/checks/process；CfdGraph 做 geometry/mesh/case/solve/post/plot/report；ReviewGraph 用 interrupt/resume 做工艺确认；PlotGraph 用 LLM 生成脚本并在沙箱执行自定义图；v1.1 增加 CaseMemory（结构化案例卡 + 混合检索），只做参考建议。所有工具在 `app/engine/` 保持纯函数、强类型、可单独测试。
+**Architecture:** FastAPI 只入队/查询/SSE；单并发 worker 跑 LangGraph。ConversationGraph 负责路由；IntakeGraph 做 convert/extract/checks/process；CfdGraph 做 geometry/mesh/case/solve/post/plot/report；ReviewGraph 用 interrupt/resume 做工艺确认；PlotGraph 用 LLM 生成脚本并在沙箱执行自定义图；v1.1 增加 CaseMemory（结构化案例卡 + 混合检索）；v1.2 增加 KnowledgeIndex/RAG（授权文档入库、混合检索、引用 grounding），只做参考/解释。所有工具在 `app/engine/` 保持纯函数、强类型、可单独测试。
 
 **Tech Stack:** Python 3.10+、FastAPI、uvicorn、Pydantic v2、SQLite、LangGraph、langgraph-checkpoint-sqlite、langchain-core、langchain-openai、PyYAML、numpy、matplotlib、meshio、gmsh、OpenFOAM（固定镜像）、Docker/WSL2、现有原生 JS 前端。
 
@@ -31,6 +31,8 @@
 - 数值输入服务端校验；subprocess 用参数列表；上传文件名白名单；路径隔离。
 - 案例记忆只索引结构化案例卡；不索引原始 PDF/图像/厂商/客户信息；内部案例默认不进入公开检索。
 - 检索到的案例只是建议，不能改写当前 `cfd`/`verdict`；当前数值只来自当前 run。
+- 知识库只入库授权/公开文档；标准全文不提交/不外发；规范性回答必须带文档/条款/版本引用。
+- RAG 只做解释和引用，不生成工艺路线、不改 CFD verdict。
 
 ## Review Focus
 
@@ -38,7 +40,8 @@
 - `opening_pct` 为 0 或越界：请求必须 422，不能生成退化网格；Task 1/3 的 `test_rejects_opening_zero`、`test_rejects_opening_over_100` 钉住。
 - 参考 case 失败：用户 case 的 verdict 仍有效，100% Kv 标 unavailable/partial；Task 9 的 `test_reference_failure_does_not_block_user_verdict` 钉住。
 - LLM 编造数字：grounding 失败必须回退模板；Task 11 的 `test_hallucinated_number_falls_back_to_template` 钉住。
-- 外发演示/案例检索泄露厂商或内部数据：demo 目录只允许合成样例；公开检索只返回 synthetic/public；Task 16/17 的 `test_demo_dir_contains_only_synthetic_sample`、`test_internal_case_not_in_public_search` 钉住。
+- 外发演示/案例/知识库泄露厂商或内部数据：demo 目录只允许合成样例；公开检索只返回 synthetic/public；Task 16/17/18 的 `test_demo_dir_contains_only_synthetic_sample`、`test_internal_case_not_in_public_search`、`test_public_only_filters_internal_docs` 钉住。
+- 知识库无命中编造条款：无命中必须说“未收录”；Task 19 的 `test_no_hit_does_not_invent_clause` 钉住。
 
 ---
 
@@ -91,6 +94,7 @@ app/
       case_card.py          结构化案例卡 + 白名单
       index.py              CaseIndex / NumpyCaseIndex
       retrieve.py           retrieve_cases / write_case
+    knowledge_rag.py        RAG context + citation validation
     llm/
       __init__.py
       client.py             OpenAI-compatible 客户端
@@ -99,6 +103,12 @@ app/
     __init__.py
     store.py                jobs/runs/events/reviews/artifacts
     queue.py                enqueue/claim/cancel
+  knowledge/                v1.2 知识库 RAG
+    __init__.py
+    chunk.py                按条款/标题切分
+    ingest.py               文档入库 + 元数据校验
+    index.py                KnowledgeIndex / NumpyKnowledgeIndex + FTS5
+    retrieve.py             search_knowledge / citation
   server.py                 FastAPI + SSE
   web/                      现有 chat-first 前端
 sandbox/
@@ -143,6 +153,9 @@ tests/
   test_vl_extractor.py
   test_demo_sample.py
   test_case_memory.py
+  test_knowledge_chunk.py
+  test_knowledge_index.py
+  test_knowledge_rag.py
   web/api.test.mjs
 outputs/jobs/                gitignored
 ```
@@ -1415,6 +1428,190 @@ git commit -m "feat(valvemind): add structured case memory search"
 
 ---
 
+### Task 18: 知识库入库、切分与混合检索（v1.2）
+
+**Files:**
+- Create: `app/knowledge/__init__.py`、`app/knowledge/chunk.py`、`app/knowledge/ingest.py`、`app/knowledge/index.py`、`app/knowledge/retrieve.py`
+- Modify: `app/jobs/store.py`、`app/server.py`
+- Test: `tests/test_knowledge_chunk.py`、`tests/test_knowledge_index.py`
+
+**Interfaces:**
+- Produces: `KnowledgeDoc`：`doc_id`、`title`、`standard`、`version`、`effective_date`、`source`、`sensitivity`、`language`、`tags`。
+- Produces: `KnowledgeChunk`：`chunk_id`、`doc_id`、`clause`、`section`、`page`、`text`、`metadata`。
+- Produces: `KnowledgeHit`（`retrieve.py`）：`chunk_id`、`doc_id`、`title`、`standard`、`clause`、`page`、`text`、`score`、`version`、`effective_date`、`source`、`sensitivity`。
+- Produces: `chunk_document(text: str, metadata: dict) -> list[KnowledgeChunk]`；`ingest_document(path: Path, metadata: dict, index: KnowledgeIndex) -> int`。
+- Produces: `KnowledgeIndex` Protocol：`upsert_doc(doc)`、`search(query, filters, k)`、`delete_doc(doc_id)`。
+- Produces: `NumpyKnowledgeIndex(db_path, embedder=None)`；`search_knowledge(index, query, filters, k=6, public_only=False)`。
+- Produces: `POST /api/knowledge/search`、`GET /api/knowledge/docs`、`GET /api/knowledge/docs/{doc_id}`、`POST /api/knowledge/ingest`。
+
+- [ ] **Step 1: 写失败测试**
+
+```python
+# tests/test_knowledge_chunk.py
+from app.knowledge.chunk import chunk_document
+
+
+def test_chunk_preserves_clause_number():
+    text = "5.3 阀体材料\nWCB 阀体应进行正火或回火处理。\n5.4 密封面\n密封面粗糙度 Ra 0.8 μm。"
+    chunks = chunk_document(text, {"doc_id": "d1", "sensitivity": "public"})
+    assert any(c.clause == "5.3" for c in chunks)
+    assert any(c.clause == "5.4" for c in chunks)
+
+
+def test_chunk_requires_sensitivity():
+    import pytest
+    with pytest.raises(ValueError):
+        chunk_document("5.1 x", {"doc_id": "d1"})
+```
+
+```python
+# tests/test_knowledge_index.py
+from pathlib import Path
+from app.knowledge.chunk import KnowledgeChunk
+from app.knowledge.index import NumpyKnowledgeIndex
+from app.knowledge.retrieve import search_knowledge
+
+
+def test_search_returns_citation(tmp_path: Path):
+    index = NumpyKnowledgeIndex(tmp_path / "kb.db", embedder=None)
+    index.upsert_doc({
+        "doc_id": "GB-T-12234", "title": "GB/T 12234", "standard": "GB/T 12234",
+        "version": "2018", "effective_date": "2018-01-01",
+        "source": "public", "sensitivity": "public", "language": "zh", "tags": ["gate"],
+    })
+    index.upsert_chunk(KnowledgeChunk(
+        chunk_id="c1", doc_id="GB-T-12234", clause="5.3", section="阀体材料",
+        page=12, text="WCB 阀体应进行正火或回火处理。",
+        metadata={"sensitivity": "public", "standard": "GB/T 12234"},
+    ))
+    hits = search_knowledge(index, "WCB 热处理", {"standard": "GB/T 12234"})
+    assert hits[0].clause == "5.3"
+    assert hits[0].version == "2018"
+
+
+def test_public_only_filters_internal_docs(tmp_path: Path):
+    index = NumpyKnowledgeIndex(tmp_path / "kb.db", embedder=None)
+    index.upsert_doc({"doc_id": "internal", "title": "内部规范", "standard": "内部",
+                      "version": "1", "effective_date": "2026-01-01", "source": "internal",
+                      "sensitivity": "internal", "language": "zh", "tags": []})
+    index.upsert_chunk(KnowledgeChunk(chunk_id="c2", doc_id="internal", clause="4.2",
+                                      section="热处理", page=3, text="内部热处理规范",
+                                      metadata={"sensitivity": "internal"}))
+    hits = search_knowledge(index, "热处理", {}, public_only=True)
+    assert hits == []
+
+
+def test_fts_fallback_without_embedding(tmp_path: Path):
+    index = NumpyKnowledgeIndex(tmp_path / "kb.db", embedder=None)
+    index.upsert_doc({"doc_id": "d1", "title": "D1", "standard": "GB/T 12234",
+                      "version": "1", "effective_date": "2026-01-01", "source": "public",
+                      "sensitivity": "public", "language": "zh", "tags": []})
+    index.upsert_chunk(KnowledgeChunk(chunk_id="c1", doc_id="d1", clause="5.3",
+                                      section="材料", page=1, text="WCB 正火回火",
+                                      metadata={"sensitivity": "public"}))
+    assert search_knowledge(index, "WCB", {})
+```
+
+- [ ] **Step 2: 运行测试确认失败**
+
+Run: `python -m pytest tests/test_knowledge_chunk.py tests/test_knowledge_index.py -v`
+Expected: FAIL，`app.knowledge` 不存在。
+
+- [ ] **Step 3: 实现切分、入库、索引与检索 API**
+
+- `chunk.py`：按条款号/标题切分；保留 `clause/section/page`；表格不拆；chunk 800–1200 tokens，overlap 100；`sensitivity` 缺失抛错。
+- `ingest.py`：PDF/DOCX/MD/TXT 提取；元数据校验；版本 upsert；旧版本标 `superseded`。
+- `index.py`：SQLite `knowledge_docs`/`knowledge_chunks`；FTS5 关键词 + numpy 向量；RRF 融合。
+- `retrieve.py`：结构化过滤 + `public_only`；无 embedding 用 FTS5。
+- `server.py` 增加知识库 API；`POST /api/knowledge/ingest` 仅管理端。
+
+- [ ] **Step 4: 运行测试确认通过**
+
+Run: `python -m pytest tests/test_knowledge_chunk.py tests/test_knowledge_index.py -v`
+Expected: 5 passed。
+
+- [ ] **Step 5: 提交**
+
+```bash
+git add app/knowledge app/jobs/store.py app/server.py tests/test_knowledge_chunk.py tests/test_knowledge_index.py
+git commit -m "feat(valvemind): add knowledge base ingestion and hybrid index"
+```
+
+---
+
+### Task 19: RAG 回答、引用 grounding 与 ReviewGraph 引用（v1.2）
+
+**Files:**
+- Create: `app/agent/knowledge_rag.py`
+- Modify: `app/agent/conversation/router.py`、`app/agent/conversation/graph.py`、`app/agent/runs/review_graph.py`、`app/server.py`、`app/web/app.js`
+- Test: `tests/test_knowledge_rag.py`、`tests/web/api.test.mjs`
+
+**Interfaces:**
+- Produces: `build_knowledge_context(hits: list[KnowledgeHit]) -> str`。
+- Produces: `validate_citations(answer: str, hits: list[KnowledgeHit]) -> bool`。
+- Produces: ConversationGraph `retrieve_knowledge` 节点；`MemoryRouter` 选择 case/knowledge/both。
+- Produces: ReviewGraph 的 `knowledge_refs`（缺失项对应条款）。
+- Consumes: Task 18 的 `search_knowledge`、Task 11 的 ConversationGraph。
+
+- [ ] **Step 1: 写失败测试**
+
+```python
+# tests/test_knowledge_rag.py
+from app.agent.knowledge_rag import build_knowledge_context, validate_citations
+from app.knowledge.retrieve import KnowledgeHit
+
+
+def hit(clause="5.3", text="WCB 阀体应进行正火或回火处理。"):
+    return KnowledgeHit(chunk_id="c1", doc_id="d1", title="GB/T 12234",
+                        standard="GB/T 12234", clause=clause, page=12, text=text,
+                        score=1.0, version="2018", effective_date="2018-01-01",
+                        source="public", sensitivity="public")
+
+
+def test_no_hit_does_not_invent_clause():
+    assert validate_citations("按 GB/T 12234 §9.9 执行", []) is False
+
+
+def test_citation_numbers_exist_in_hits():
+    assert validate_citations("按 GB/T 12234 §5.3 执行", [hit()]) is True
+    assert validate_citations("按 GB/T 12234 §5.4 执行", [hit()]) is False
+
+
+def test_rag_does_not_override_process_rule_or_verdict():
+    # ConversationGraph 回答引用知识库后，state["cfd"] 与 process 不变
+    ...
+```
+
+- [ ] **Step 2: 运行测试确认失败**
+
+Run: `python -m pytest tests/test_knowledge_rag.py -v`
+Expected: FAIL，`app.agent.knowledge_rag` 不存在。
+
+- [ ] **Step 3: 实现 RAG 回答与引用校验**
+
+- `build_knowledge_context` 把命中片段格式化为带 `doc/standard/clause/version` 的上下文。
+- `validate_citations` 提取回答中的标准号/条款号，必须在命中 metadata 中存在；否则回退“知识库未收录/请查原文”。
+- ConversationGraph `router` 增加 `ask_knowledge` 意图；`retrieve_knowledge` 节点调用 `search_knowledge`；`answer` 带引用。
+- `MemoryRouter` 按意图选择 case/knowledge/both；回答分别标注“历史案例”/“规范引用”。
+- ReviewGraph 的 missing 项附 `knowledge_refs`（热处理/NDT/粗糙度对应条款），只作参考。
+- UI 增加引用 chip/来源卡片；无命中不显示伪引用。
+
+- [ ] **Step 4: 运行测试与手动验证**
+
+Run: `python -m pytest tests/test_knowledge_rag.py -v`
+Expected: 3 passed。
+Run: `VALVEMIND_FAKE_PIPELINE=1 python -m uvicorn app.server:app --port 8000`
+问“GB/T 12234 对 WCB 热处理怎么说？”；确认回答带 `[GB/T 12234 §5.3]`，点击能看到来源；问一个知识库没收录的条款，确认回答“未收录”，不编造。
+
+- [ ] **Step 5: 提交**
+
+```bash
+git add app/agent/conversation app/agent/runs/review_graph.py app/agent/knowledge_rag.py app/server.py app/web/app.js tests/test_knowledge_rag.py tests/web/api.test.mjs
+git commit -m "feat(valvemind): add grounded knowledge RAG answers"
+```
+
+---
+
 ## Self-Review
 
 **Spec coverage:**
@@ -1428,9 +1625,10 @@ git commit -m "feat(valvemind): add structured case memory search"
 - 外发样例与合规 → Task 16。
 - 旧计划纯工具（几何/网格/case/post/LLM）→ Task 6/7/8/11。
 - 案例记忆与相似案例检索（v1.1）→ Task 17。
+- 知识库入库、混合检索与 RAG 引用（v1.2）→ Task 18/19。
 
-**Type consistency:** `CfdResults.q_2d_m2_s/d_char_m/kv_100pct_available` 在 Task 1/8/9 一致；`RunState.events` 在 Task 2/5/9/12 一致；`ProcessResult.review_*` 在 Task 1/10 一致；`to_ui_report` 字段与 Task 13 UI 一致；`CaseCard`/`CaseHit` 字段与 Task 17 一致。
+**Type consistency:** `CfdResults.q_2d_m2_s/d_char_m/kv_100pct_available` 在 Task 1/8/9 一致；`RunState.events` 在 Task 2/5/9/12 一致；`ProcessResult.review_*` 在 Task 1/10 一致；`to_ui_report` 字段与 Task 13 UI 一致；`CaseCard`/`CaseHit` 字段与 Task 17 一致；`KnowledgeDoc`/`KnowledgeChunk`/`KnowledgeHit` 字段与 Task 18/19 一致。
 
-**Review Focus tests:** 未收敛 → Task 8；开度 0/越界 → Task 1/3；参考 case 失败 → Task 9；LLM 编造数字 → Task 11；厂商/内部数据泄露 → Task 16/17。
+**Review Focus tests:** 未收敛 → Task 8；开度 0/越界 → Task 1/3；参考 case 失败 → Task 9；LLM 编造数字 → Task 11；厂商/内部数据泄露 → Task 16/17/18；知识库无命中编造条款 → Task 19。
 
 **Proportion:** 计划只给签名、测试断言、命令和关键值；纯工具复用旧计划，不重复代码体。
