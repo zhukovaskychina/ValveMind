@@ -1,0 +1,12 @@
+services:
+  valvemind:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./outputs/jobs:/workspace/outputs/jobs
+      - ./data:/workspace/data
+    environment:
+      VALVEMIND_DB: /workspace/outputs/jobs/jobs.db

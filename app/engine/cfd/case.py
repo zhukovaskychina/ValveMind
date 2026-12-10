@@ -1,0 +1,273 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+
+from app.engine.cfd.geometry import GeometrySpec
+from app.params import Conditions
+
+
+@dataclass(frozen=True)
+class CasePaths:
+    case_dir: Path
+    log_path: Path
+
+
+def _foam_header(class_name: str, object_name: str) -> str:
+    return f"""FoamFile
+{{
+    version     2.0;
+    format      ascii;
+    class       {class_name};
+    object      {object_name};
+}}
+"""
+
+
+def _inlet_u(conditions: Conditions) -> str:
+    if conditions.inlet_type == "velocity":
+        return f"""    inlet
+    {{
+        type        fixedValue;
+        value       uniform ({conditions.inlet_velocity_m_s} 0 0);
+    }}
+"""
+    return f"""    inlet
+    {{
+        type        flowRateInletVelocity;
+        massFlowRate {conditions.inlet_mass_flow_kg_s};
+        rho         998.2;
+    }}
+"""
+
+
+def _wall_field(field_type: str, value: str = "0") -> str:
+    return f"""    wall
+    {{
+        type        {field_type};
+        value       uniform {value};
+    }}
+    gate
+    {{
+        type        {field_type};
+        value       uniform {value};
+    }}
+    frontAndBack
+    {{
+        type        empty;
+    }}
+"""
+
+
+def write_case(
+    geom: GeometrySpec,
+    mesh,
+    conditions: Conditions,
+    out_dir: Path,
+) -> CasePaths:
+    case_dir = Path(out_dir)
+    (case_dir / "0").mkdir(parents=True, exist_ok=True)
+    (case_dir / "constant").mkdir(parents=True, exist_ok=True)
+    (case_dir / "system").mkdir(parents=True, exist_ok=True)
+
+    u = _foam_header("volVectorField", "U") + """
+dimensions      [0 1 -1 0 0 0 0];
+internalField   uniform (0 0 0);
+boundaryField
+{
+""" + _inlet_u(conditions) + """    outlet
+    {
+        type        zeroGradient;
+    }
+""" + _wall_field("noSlip") + "}\n"
+    (case_dir / "0" / "U").write_text(u, encoding="utf-8")
+
+    outlet_pa = conditions.outlet_pressure_kpa_abs * 1000.0
+    p = _foam_header("volScalarField", "p") + f"""
+dimensions      [0 2 -2 0 0 0 0];
+internalField   uniform 0;
+boundaryField
+{{
+    inlet
+    {{
+        type        zeroGradient;
+    }}
+    outlet
+    {{
+        type        fixedValue;
+        value       uniform {outlet_pa};
+    }}
+""" + _wall_field("zeroGradient") + "}\n"
+    (case_dir / "0" / "p").write_text(p, encoding="utf-8")
+
+    k = _foam_header("volScalarField", "k") + """
+dimensions      [0 2 -2 0 0 0 0];
+internalField   uniform 0.015;
+boundaryField
+{
+    inlet
+    {
+        type        fixedValue;
+        value       uniform 0.015;
+    }
+    outlet
+    {
+        type        zeroGradient;
+    }
+""" + _wall_field("kqRWallFunction", "0.015") + "}\n"
+    (case_dir / "0" / "k").write_text(k, encoding="utf-8")
+
+    omega = _foam_header("volScalarField", "omega") + """
+dimensions      [0 0 -1 0 0 0 0];
+internalField   uniform 10;
+boundaryField
+{
+    inlet
+    {
+        type        fixedValue;
+        value       uniform 10;
+    }
+    outlet
+    {
+        type        zeroGradient;
+    }
+""" + _wall_field("omegaWallFunction", "10") + "}\n"
+    (case_dir / "0" / "omega").write_text(omega, encoding="utf-8")
+
+    nut = _foam_header("volScalarField", "nut") + """
+dimensions      [0 2 -1 0 0 0 0];
+internalField   uniform 0;
+boundaryField
+{
+    inlet
+    {
+        type        calculated;
+        value       uniform 0;
+    }
+    outlet
+    {
+        type        calculated;
+        value       uniform 0;
+    }
+""" + _wall_field("nutkWallFunction", "0") + "}\n"
+    (case_dir / "0" / "nut").write_text(nut, encoding="utf-8")
+
+    physical = _foam_header("dictionary", "physicalProperties") + """
+viscosityModel  Newtonian;
+nu              1e-06;
+rho             998.2;
+"""
+    (case_dir / "constant" / "physicalProperties").write_text(physical, encoding="utf-8")
+
+    turbulence = _foam_header("dictionary", "momentumTransport") + """
+simulationType  RAS;
+RAS
+{
+    model           kOmegaSST;
+    turbulence      on;
+    printCoeffs     on;
+}
+"""
+    (case_dir / "constant" / "momentumTransport").write_text(turbulence, encoding="utf-8")
+
+    control = _foam_header("dictionary", "controlDict") + """
+application     simpleFoam;
+startFrom       startTime;
+startTime       0;
+stopAt          endTime;
+endTime         1000;
+deltaT          1;
+writeControl    timeStep;
+writeInterval   100;
+purgeWrite      0;
+writeFormat     ascii;
+writePrecision  6;
+writeCompression off;
+timeFormat      general;
+timePrecision   6;
+runTimeModifiable true;
+"""
+    (case_dir / "system" / "controlDict").write_text(control, encoding="utf-8")
+
+    schemes = _foam_header("dictionary", "fvSchemes") + """
+ddtSchemes
+{
+    default         steadyState;
+}
+gradSchemes
+{
+    default         Gauss linear;
+}
+divSchemes
+{
+    default         none;
+    div(phi,U)      Gauss linearUpwind grad(U);
+    div(phi,k)      Gauss upwind;
+    div(phi,omega)  Gauss upwind;
+    div((nuEff*dev2(T(grad(U))))) Gauss linear;
+}
+laplacianSchemes
+{
+    default         Gauss linear corrected;
+}
+interpolationSchemes
+{
+    default         linear;
+}
+snGradSchemes
+{
+    default         corrected;
+}
+wallDist
+{
+    method          meshWave;
+}
+"""
+    (case_dir / "system" / "fvSchemes").write_text(schemes, encoding="utf-8")
+
+    solution = _foam_header("dictionary", "fvSolution") + """
+solvers
+{
+    p
+    {
+        solver          GAMG;
+        smoother        GaussSeidel;
+        tolerance       1e-06;
+        relTol          0.1;
+    }
+    "U|k|omega"
+    {
+        solver          smoothSolver;
+        smoother        symGaussSeidel;
+        tolerance       1e-06;
+        relTol          0.1;
+    }
+}
+SIMPLE
+{
+    nNonOrthogonalCorrectors 0;
+    residualControl
+    {
+        p               1e-4;
+        U               1e-4;
+        k               1e-4;
+        omega           1e-4;
+    }
+}
+relaxationFactors
+{
+    fields
+    {
+        p               0.3;
+    }
+    equations
+    {
+        U               0.7;
+        k               0.7;
+        omega           0.7;
+    }
+}
+"""
+    (case_dir / "system" / "fvSolution").write_text(solution, encoding="utf-8")
+
+    return CasePaths(case_dir=case_dir, log_path=case_dir / "log.simpleFoam")
