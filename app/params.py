@@ -129,6 +129,9 @@ class ProcessResult(_Base):
     assumptions: list[str] = Field(default_factory=list)
     review_status: ReviewStatus = "draft"
     reviewed_by: str | None = None
+    reviewed_at: str | None = None
+    review_note: str | None = None
+    review_filled: dict[str, str] = Field(default_factory=dict)
 
 
 class CfdGeometryInfo(_Base):
@@ -156,9 +159,12 @@ class CfdResults(_Base):
     dp_kpa: float
     kv_100pct: float
     kv_user_opening: float
+    q_2d_m2_s: float
+    d_char_m: float
     max_velocity_m_s: float
     min_pressure_kpa_abs: float
     cavitation_index: float
+    kv_100pct_available: bool = True
 
 
 class CfdVerdict(_Base):
@@ -187,9 +193,11 @@ class Report(_Base):
     job_id: str
     status: str
     drawing: dict = Field(default_factory=dict)
+    extraction: dict = Field(default_factory=dict)
     checks: list[CheckItem] = Field(default_factory=list)
     process: ProcessResult
     cfd: CfdResult
     narration: Narration
+    custom_plots: list[dict] = Field(default_factory=list)
     summary: str = ""
     provenance: dict = Field(default_factory=dict)
