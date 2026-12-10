@@ -6,9 +6,11 @@ import shutil
 from dataclasses import asdict
 from pathlib import Path
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import Body, FastAPI, File, Form, HTTPException, UploadFile
+from langgraph.types import Command
 from pydantic import ValidationError
 
+from app.agent.runs.review_graph import build_review_graph
 from app.jobs.queue import RunManager
 from app.jobs.store import JobStore
 from app.params import AnalyzeRequest
@@ -19,6 +21,7 @@ OUTPUT_DIR = Path(os.getenv("VALVEMIND_OUTPUT_DIR", "outputs/jobs"))
 
 store = JobStore(DB_PATH)
 runs = RunManager(store, runner=None)
+review_graph = build_review_graph(checkpointer=None)
 app = FastAPI(title="ValveMind")
 
 
@@ -77,3 +80,56 @@ def get_result(job_id: str):
     if not path.exists():
         raise HTTPException(status_code=409, detail="result not ready")
     return json.loads(path.read_text(encoding="utf-8"))
+
+
+@app.post("/api/jobs/{job_id}/process/confirm")
+def confirm_process(job_id: str, payload: dict = Body(...)) -> dict:
+    job = store.get(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="job not found")
+    if not payload.get("ack"):
+        raise HTTPException(status_code=422, detail="ack is required")
+
+    config = {"configurable": {"thread_id": f"{job_id}:review"}}
+    snapshot = review_graph.get_state(config)
+    result_path = Path(job.result_path) if job.result_path else None
+    report = None
+    if result_path and result_path.exists():
+        report = json.loads(result_path.read_text(encoding="utf-8"))
+
+    if not snapshot.interrupts:
+        process = (report or {}).get("process", {})
+        missing = process.get("missing") or [
+            {"key": f"missing-{i}", "label": text}
+            for i, text in enumerate(process.get("missing_info", []))
+        ]
+        review_graph.invoke(
+            {
+                "job_id": job_id,
+                "run_id": job.current_run_id or "",
+                "missing": missing,
+                "route": process.get("rows", []),
+                "review": {},
+            },
+            config,
+        )
+
+    result = review_graph.invoke(Command(resume=payload), config)
+    review = result.get("review", {})
+    store.save_review(job_id, review)
+
+    if report is not None and result_path is not None:
+        process = report.get("process", {})
+        process["review_status"] = (
+            "reviewed" if review.get("status") == "confirmed" else "draft"
+        )
+        process["reviewed_by"] = review.get("reviewer")
+        process["reviewed_at"] = review.get("confirmedAt")
+        process["review_note"] = review.get("note")
+        process["review_filled"] = review.get("filled", {})
+        process["review"] = review
+        result_path.write_text(
+            json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+
+    return {"review": review}

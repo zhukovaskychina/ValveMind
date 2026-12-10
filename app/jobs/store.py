@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import sqlite3
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -187,6 +188,46 @@ class JobStore:
                 f"UPDATE runs SET {assignments} WHERE id = ?",
                 (*updates.values(), run_id),
             )
+
+    def save_review(self, job_id: str, review: dict) -> None:
+        now = _now()
+        with self._conn:
+            self._conn.execute(
+                """
+                INSERT INTO reviews
+                (job_id, status, reviewer, note, filled_json, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(job_id) DO UPDATE SET
+                    status = excluded.status,
+                    reviewer = excluded.reviewer,
+                    note = excluded.note,
+                    filled_json = excluded.filled_json,
+                    updated_at = excluded.updated_at
+                """,
+                (
+                    job_id,
+                    review.get("status", "pending"),
+                    review.get("reviewer"),
+                    review.get("note"),
+                    json.dumps(review.get("filled", {}), ensure_ascii=False),
+                    now,
+                    now,
+                ),
+            )
+
+    def get_review(self, job_id: str) -> dict | None:
+        row = self._conn.execute(
+            "SELECT * FROM reviews WHERE job_id = ?", (job_id,)
+        ).fetchone()
+        if row is None:
+            return None
+        return {
+            "status": row["status"],
+            "reviewer": row["reviewer"],
+            "confirmedAt": row["updated_at"],
+            "note": row["note"],
+            "filled": json.loads(row["filled_json"] or "{}"),
+        }
 
     def close(self) -> None:
         self._conn.close()
