@@ -7,11 +7,12 @@ from dataclasses import asdict
 from pathlib import Path
 
 from fastapi import Body, FastAPI, File, Form, HTTPException, UploadFile
+from fastapi.responses import StreamingResponse
 from langgraph.types import Command
 from pydantic import ValidationError
 
 from app.agent.runs.review_graph import build_review_graph
-from app.jobs.queue import RunManager
+from app.agent.service import RunService
 from app.jobs.store import JobStore
 from app.params import AnalyzeRequest
 
@@ -20,7 +21,7 @@ DB_PATH = Path(os.getenv("VALVEMIND_DB", "outputs/jobs.db"))
 OUTPUT_DIR = Path(os.getenv("VALVEMIND_OUTPUT_DIR", "outputs/jobs"))
 
 store = JobStore(DB_PATH)
-runs = RunManager(store, runner=None)
+runs = RunService(store, checkpointer=None, graphs={})
 review_graph = build_review_graph(checkpointer=None)
 app = FastAPI(title="ValveMind")
 
@@ -80,6 +81,20 @@ def get_result(job_id: str):
     if not path.exists():
         raise HTTPException(status_code=409, detail="result not ready")
     return json.loads(path.read_text(encoding="utf-8"))
+
+
+@app.get("/api/jobs/{job_id}/events")
+def get_events(job_id: str, after: int = 0, stream: bool = False):
+    events = store.list_events_for_job(job_id, after)
+    if events is None:
+        raise HTTPException(status_code=404, detail="job not found")
+    if stream:
+        def generate():
+            for item in events:
+                yield f"data: {json.dumps(item, ensure_ascii=False)}\n\n"
+
+        return StreamingResponse(generate(), media_type="text/event-stream")
+    return events
 
 
 @app.post("/api/jobs/{job_id}/process/confirm")

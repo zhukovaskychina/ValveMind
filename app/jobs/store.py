@@ -189,6 +189,65 @@ class JobStore:
                 (*updates.values(), run_id),
             )
 
+    def append_event(self, run_id: str, job_id: str, event: dict) -> None:
+        seq = int(event.get("seq") or 0)
+        if seq <= 0:
+            row = self._conn.execute(
+                "SELECT COALESCE(MAX(seq), 0) FROM events WHERE run_id = ?",
+                (run_id,),
+            ).fetchone()
+            seq = int(row[0]) + 1
+        raw = event.get("raw", [])
+        with self._conn:
+            self._conn.execute(
+                """
+                INSERT OR IGNORE INTO events
+                (run_id, job_id, seq, at, stage, type, title, body, raw)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    run_id,
+                    job_id,
+                    seq,
+                    event.get("at", ""),
+                    event.get("stage", ""),
+                    event.get("type", "log"),
+                    event.get("title", event.get("stage", "")),
+                    event.get("body", ""),
+                    json.dumps(raw, ensure_ascii=False),
+                ),
+            )
+
+    def list_events(self, run_id: str, after: int = 0) -> list[dict]:
+        rows = self._conn.execute(
+            """
+            SELECT seq, at, run_id, stage, type, title, body, raw
+            FROM events WHERE run_id = ? AND seq > ? ORDER BY seq
+            """,
+            (run_id, after),
+        ).fetchall()
+        return [
+            {
+                "seq": row["seq"],
+                "at": row["at"],
+                "run_id": row["run_id"],
+                "stage": row["stage"],
+                "type": row["type"],
+                "title": row["title"],
+                "body": row["body"],
+                "raw": json.loads(row["raw"] or "[]"),
+            }
+            for row in rows
+        ]
+
+    def list_events_for_job(self, job_id: str, after: int = 0) -> list[dict] | None:
+        job = self.get(job_id)
+        if job is None:
+            return None
+        if not job.current_run_id:
+            return []
+        return self.list_events(job.current_run_id, after)
+
     def save_review(self, job_id: str, review: dict) -> None:
         now = _now()
         with self._conn:
