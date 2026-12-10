@@ -1,0 +1,192 @@
+from __future__ import annotations
+
+import sqlite3
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from uuid import uuid4
+
+
+@dataclass(frozen=True)
+class Job:
+    id: str
+    status: str
+    stage: str
+    progress: int
+    request_json: str
+    file_path: str | None
+    result_path: str | None
+    error: str | None
+    current_run_id: str | None
+    latest_success_run_id: str | None
+    created_at: str
+    updated_at: str
+
+
+_JOB_FIELDS = {
+    "status",
+    "stage",
+    "progress",
+    "request_json",
+    "file_path",
+    "result_path",
+    "error",
+    "current_run_id",
+    "latest_success_run_id",
+}
+_RUN_FIELDS = {
+    "status",
+    "stage",
+    "progress",
+    "params_json",
+    "error",
+    "started_at",
+    "finished_at",
+}
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+class JobStore:
+    def __init__(self, db_path: str | Path):
+        self.db_path = Path(db_path)
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self._conn = sqlite3.connect(str(self.db_path), check_same_thread=False)
+        self._conn.row_factory = sqlite3.Row
+        self._conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS jobs (
+                id TEXT PRIMARY KEY,
+                status TEXT NOT NULL,
+                stage TEXT NOT NULL,
+                progress INTEGER NOT NULL DEFAULT 0,
+                request_json TEXT NOT NULL,
+                file_path TEXT,
+                result_path TEXT,
+                error TEXT,
+                current_run_id TEXT,
+                latest_success_run_id TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS runs (
+                id TEXT PRIMARY KEY,
+                job_id TEXT NOT NULL,
+                kind TEXT NOT NULL,
+                status TEXT NOT NULL,
+                stage TEXT NOT NULL DEFAULT '',
+                progress INTEGER NOT NULL DEFAULT 0,
+                params_json TEXT NOT NULL,
+                error TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                started_at TEXT,
+                finished_at TEXT
+            );
+            CREATE TABLE IF NOT EXISTS events (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                run_id TEXT NOT NULL,
+                job_id TEXT NOT NULL,
+                seq INTEGER NOT NULL,
+                at TEXT NOT NULL,
+                stage TEXT NOT NULL,
+                type TEXT NOT NULL,
+                title TEXT NOT NULL,
+                body TEXT NOT NULL DEFAULT '',
+                raw TEXT NOT NULL DEFAULT '[]',
+                UNIQUE(run_id, seq)
+            );
+            CREATE TABLE IF NOT EXISTS reviews (
+                job_id TEXT PRIMARY KEY,
+                status TEXT NOT NULL,
+                reviewer TEXT,
+                note TEXT,
+                filled_json TEXT NOT NULL DEFAULT '{}',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS artifacts (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                job_id TEXT NOT NULL,
+                run_id TEXT,
+                name TEXT NOT NULL,
+                path TEXT NOT NULL,
+                kind TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_events_job_seq ON events(job_id, seq);
+            CREATE INDEX IF NOT EXISTS idx_runs_job ON runs(job_id, created_at);
+            """
+        )
+
+    def create(self, request_json: str, file_path: str | None) -> str:
+        job_id = uuid4().hex
+        now = _now()
+        with self._conn:
+            self._conn.execute(
+                """
+                INSERT INTO jobs
+                (id, status, stage, progress, request_json, file_path,
+                 result_path, error, current_run_id, latest_success_run_id,
+                 created_at, updated_at)
+                VALUES (?, 'queued', 'queued', 0, ?, ?, NULL, NULL, NULL, NULL, ?, ?)
+                """,
+                (job_id, request_json, file_path, now, now),
+            )
+        return job_id
+
+    def get(self, job_id: str) -> Job | None:
+        row = self._conn.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
+        return Job(**dict(row)) if row else None
+
+    def update(self, job_id: str, **fields) -> None:
+        updates = {k: v for k, v in fields.items() if k in _JOB_FIELDS}
+        if not updates:
+            return
+        updates["updated_at"] = _now()
+        assignments = ", ".join(f"{key} = ?" for key in updates)
+        with self._conn:
+            self._conn.execute(
+                f"UPDATE jobs SET {assignments} WHERE id = ?",
+                (*updates.values(), job_id),
+            )
+
+    def list(self) -> list[Job]:
+        rows = self._conn.execute(
+            "SELECT * FROM jobs ORDER BY created_at DESC"
+        ).fetchall()
+        return [Job(**dict(row)) for row in rows]
+
+    def create_run(self, run_id: str, job_id: str, kind: str, params_json: str) -> None:
+        now = _now()
+        with self._conn:
+            self._conn.execute(
+                """
+                INSERT INTO runs
+                (id, job_id, kind, status, stage, progress, params_json,
+                 error, created_at, updated_at, started_at, finished_at)
+                VALUES (?, ?, ?, 'queued', '', 0, ?, NULL, ?, ?, NULL, NULL)
+                """,
+                (run_id, job_id, kind, params_json, now, now),
+            )
+
+    def get_run(self, run_id: str) -> dict | None:
+        row = self._conn.execute("SELECT * FROM runs WHERE id = ?", (run_id,)).fetchone()
+        return dict(row) if row else None
+
+    def update_run(self, run_id: str, **fields) -> None:
+        updates = {k: v for k, v in fields.items() if k in _RUN_FIELDS}
+        if not updates:
+            return
+        updates["updated_at"] = _now()
+        assignments = ", ".join(f"{key} = ?" for key in updates)
+        with self._conn:
+            self._conn.execute(
+                f"UPDATE runs SET {assignments} WHERE id = ?",
+                (*updates.values(), run_id),
+            )
+
+    def close(self) -> None:
+        self._conn.close()
