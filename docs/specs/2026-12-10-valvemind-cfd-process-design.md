@@ -14,6 +14,7 @@
 - 长任务使用持久化检查点，支持取消、恢复、人工中断和事件流。
 - 后端报告形状对齐 chat-first UI；引擎模型与 UI 形状之间加适配层。
 - 子任务协作先用子图，supervisor 与 `Send` 留到 v1.1。
+- v1.1 增加案例检索：结构化案例卡 + 混合检索，不索引原始 PDF。
 
 ## 1. 目标
 
@@ -35,6 +36,7 @@
 - v1 不接 GPU/VLM 自动抽取；`extract` 节点保留 VL 适配接口，v2 可切换。LLM 只解读结构化结果，不接收原始 PDF 或厂商图像。
 - 不做任意代码执行；自定义图只在受限沙箱内运行，且只读后处理数据。
 - 不做多 Agent 自治；v1 用子图编排，supervisor 留到 v1.1。
+- v1 不做跨 job 案例检索；v1.1 只索引结构化案例卡，不索引原始 PDF。
 - 外发演示只用合成样例；厂商 PDF 仅内部测试。
 
 ## 3. 约束
@@ -53,6 +55,7 @@
 - 自定义图由 Agent 生成脚本，在无网络、只读输入、资源受限的沙箱中执行；标准报告图仍由确定性模板生成。
 - VL 模型只负责图纸→结构化字段，不参与 CFD/工艺判定；v1 仍用 mock 抽取。
 - UI v1 只开放水；空气/蒸汽/油标记为暂不支持。
+- 案例检索只索引结构化案例卡；不索引原始 PDF、图像、厂商/客户信息；内部案例默认不进入公开检索。
 
 ## 4. 方案选择
 
@@ -362,7 +365,9 @@ v1 规则需人工审核；规则文件带 `review_status: draft|reviewed` 和 `
 | POST | `/api/jobs/{id}/process/confirm` | 工艺人工确认；恢复 ReviewGraph |
 | POST | `/api/jobs/{id}/plots` | 自定义图请求；入队 PlotGraph |
 | GET | `/api/jobs/{id}/artifacts/{name}` | 云图/残差图/自定义图/PDF |
-| GET | `/api/health` | OpenFOAM/gmsh/LLM/VL/sandbox 状态 |
+| POST | `/api/cases/search` | 案例检索（v1.1；结构化案例卡） |
+| GET | `/api/cases/{case_id}` | 只读案例卡（v1.1） |
+| GET | `/api/health` | OpenFOAM/gmsh/LLM/VL/sandbox/embedding 状态 |
 
 `POST /api/analyze` 保留为兼容别名，内部转发到 `POST /api/jobs`。
 
@@ -386,7 +391,7 @@ v1 规则需人工审核；规则文件带 `review_status: draft|reviewed` 和 `
 
 ### 11.4 存储与并发
 
-- SQLite 表：`jobs`、`runs`、`events`、`reviews`、`artifacts`。
+- SQLite 表：`jobs`、`runs`、`events`、`reviews`、`artifacts`；v1.1 增加 `case_memory`。
 - “单并发”指重任务信号量：同一时刻只跑一个 OpenFOAM 或一个沙箱；ConversationGraph/ReviewGraph 等轻量图可在同一 event loop 并发恢复，不占重任务槽位。这样 CFD 运行中可以确认工艺。
 - 超时 15 分钟；取消 kill 进程组；失败保留日志和中间产物。
 - 检查点与 jobs 表分离；每个 run 的 `thread_id` 写入 `runs`。
@@ -403,6 +408,7 @@ v1 规则需人工审核；规则文件带 `review_status: draft|reviewed` 和 `
 - 自定义图：对话里说“画沿程压力曲线” → PlotGraph 沙箱生成 → 自定义图卡片（图片/脚本/日志/修改要求）。
 - 无 LLM/key 时自定义图入口禁用，提示“需要启用 LLM”；标准图不受影响。
 - 开度 < 100% 时运行卡显示“用户 case”和“100% 参考 case”两个 solve 子阶段。
+- 相似案例（v1.1）：对话里出现“相似案例”卡片，显示 case_id、相似度、DN/PN/材料、verdict、确认状态；标注“历史参考，不是当前结论”。
 - 报告 Tab：图纸 / 校验 / 工艺 / CFD / 过程 / JSON；自定义图作为独立 Tab 或 CFD 页内的“自定义图”区。
 - 抽取状态：`Mock 抽取` / `VL 抽取`；低置信度字段标“待确认”。
 - 介质：v1 只开放水；空气/蒸汽/油显示“暂不支持”。
@@ -439,6 +445,10 @@ app/
       plot_graph.py
       state.py
       events.py
+    memory/              v1.1 案例检索
+      case_card.py
+      index.py
+      retrieve.py
     llm/
       client.py
       prompts.py
@@ -493,6 +503,7 @@ outputs/jobs/<job_id>/
 - 自定义图：PlotGraph 生成脚本→沙箱执行→图片校验；失败重试；越权/网络访问被拒。
 - 开度<100% 时两个 case 都跑；开度=100% 只跑一次；reference 失败不阻断 user verdict。
 - 无 LLM 时自定义图禁用；标准图正常。
+- 案例记忆：结构化案例卡、白名单字段、公开/内部检索隔离、引用案例不改当前 verdict。
 - 外发演示路径只用合成样例；厂商 PDF 不进入 demo 数据目录。
 
 集成：
@@ -505,6 +516,8 @@ outputs/jobs/<job_id>/
 - worker 在 CFD 中途重启 → 从最后一个 checkpoint 恢复，不重复已完成阶段。
 - 工艺确认在 CFD 运行中完成 → 两个 run 互不阻塞，报告状态正确更新。
 - 对话中请求自定义图 → PlotGraph 生成脚本并返回图片；脚本/数据 hash 可在报告追溯。
+- 合成案例写入后，用“DN150 WCB”检索能返回；内部案例不出现在公开检索。
+- 对话引用相似案例时，当前 `cfd`/`verdict` 不变。
 
 验收：
 
@@ -545,8 +558,9 @@ outputs/jobs/<job_id>/
 | P4 | FastAPI/worker/SSE + chat-first UI 接线 | 3 天 |
 | P5 | 自定义图沙箱 + VL 适配接口（mock/VL 切换） | 2–3 天 |
 | P6 | 测试、演示脚本、验收文档 | 2 天 |
+| P7 | 案例记忆（v1.1）：结构化案例卡、混合检索、合规过滤 | 2–3 天 |
 
-合计约 3 周；LangGraph 长任务恢复、沙箱和 CFD 网格调参是主要不确定项。
+合计约 3–4 周；LangGraph 长任务恢复、沙箱和 CFD 网格调参是主要不确定项；P7 为 v1.1。
 
 ## 17. 已由我决定的事项
 
@@ -566,6 +580,7 @@ outputs/jobs/<job_id>/
 - 标准报告图确定性生成；自定义图 Agent 生成脚本 + 沙箱执行。
 - UI v1 只开放水；verdict 三态；工艺选项仅元数据。
 - 后端报告形状对齐 chat-first UI；引擎模型与 UI 形状之间加适配层。
+- v1.1 增加案例检索：结构化案例卡 + 混合检索；不索引原始 PDF；内部案例不进入公开检索。
 
 ## 18. 已确认（2026-12-10）
 
@@ -1044,3 +1059,128 @@ LIBS       = numpy, pandas, matplotlib, scipy, meshio
 14. v1 mock 抽取只对合成样例/显式 `drawing_data`；上传 PDF 不解析。
 15. 用户开度 < 100% 时同时跑用户 case 和 100% 参考 case；开度=100% 时只跑一次；参考 case 失败不阻断用户 case verdict。
 16. 无 LLM/key 时自定义图不可用，不做模板兜底；标准图不受影响。
+17. v1.1 增加案例检索：只索引结构化案例卡，不索引原始 PDF；内部/厂商案例不进入公开检索。
+
+---
+
+## 20. 记忆与案例检索（v1.1）
+
+### 20.1 记忆分层
+
+| 层 | 内容 | 存储 | 版本 |
+|---|---|---|---|
+| 会话记忆 | 对话消息、摘要 | LangGraph checkpointer（`thread_id=job_id`） | v1 |
+| 任务记忆 | run 状态、事件、报告、产物、工艺确认 | SQLite + `outputs/jobs/` | v1 |
+| 规则记忆 | 工艺规则、人工复核 | YAML + DB | v1 |
+| 偏好记忆 | 单位、默认阈值、网格等级、审核人 | `user_prefs` 表/JSON | v1.1 |
+| 案例记忆 | 历史 job 的结构化案例卡 | SQLite + 向量/混合检索 | v1.1 |
+
+- v1 不索引原始 PDF、不把厂商图纸放进向量库。
+- v1.1 的案例检索只使用结构化、可审计的案例卡。
+- LLM 本身无状态；每次只拿当前结果卡 + 检索到的案例摘要，不拿整段历史或原始图像。
+
+### 20.2 案例卡
+
+案例卡由模板确定性生成，不让 LLM 自由写：
+
+```json
+{
+  "case_id": "case-20261210-001",
+  "job_id": "job-...",
+  "created_at": "2026-12-10T...",
+  "source": "synthetic|internal",
+  "sensitivity": "public|internal",
+  "drawing": {
+    "valve_type": "gate",
+    "dn": 150,
+    "pn": 16,
+    "body_material": "WCB",
+    "trim_material": "13Cr",
+    "standard_system": "GB/T",
+    "opening_pct": 100
+  },
+  "conditions": {
+    "fluid": "water",
+    "temperature_c": 20,
+    "flow_m3h": 180,
+    "outlet_pressure_kpa_abs": 300,
+    "allowable_dp_kpa": 50
+  },
+  "cfd": {
+    "dp_kpa": 4.2,
+    "kv_2d": 878,
+    "vmax_m_s": 3.1,
+    "pmin_kpa_abs": 298.9,
+    "verdict": "feasible",
+    "converged": true
+  },
+  "process": {
+    "route": ["下料", "粗加工", "热处理", "堆焊", "精加工", "研磨", "装配", "压力试验"],
+    "review": {"status": "confirmed", "reviewer": "工艺工程师"}
+  },
+  "checks_summary": {"warn": 3, "error": 0},
+  "tags": ["DN150", "PN16", "WCB", "13Cr", "water", "gate"],
+  "summary": "闸阀 DN150 PN16 WCB/13Cr；水 20°C 180 m³/h；ΔP 4.2 kPa；Kv 878（2D 等效）；verdict feasible；工艺已确认。"
+}
+```
+
+- 不包含：原始 PDF、页面图像、厂商名称、客户名称、联系人、报价。
+- `summary` 是检索文本；结构化字段用于过滤。
+- 案例卡写入前做白名单字段过滤；未知字段丢弃。
+
+### 20.3 存储与索引
+
+- SQLite 表 `case_memory`：`case_id`、`job_id`、`created_at`、`source`、`sensitivity`、`drawing_json`、`conditions_json`、`cfd_json`、`process_json`、`checks_summary_json`、`tags_json`、`summary`、`embedding`、`retention_until`。
+- `CaseIndex` 协议：`upsert(card)`、`search(query, filters, k)`、`delete(case_id)`。
+- v1.1 实现 `NumpyCaseIndex`：SQLite 存卡片，内存/磁盘 numpy 余弦；案例量小，足够 demo。
+- 以后换 `PgVectorCaseIndex` 或 `sqlite-vec`，接口不变。
+- 嵌入模型通过 `EmbeddingClient` 协议；无 key 时退化为元数据过滤 + 关键词匹配，不阻塞检索。
+
+### 20.4 写入时机
+
+- Job 完成（`done`）或工艺确认后，`write_case` 节点生成案例卡并 upsert。
+- 默认只自动写入合成样例；内部/厂商 job 需要显式“保存为案例”开关。
+- `sensitivity=internal` 的案例不进入公开演示的检索范围。
+- 保留策略：合成案例长期；内部案例默认 180 天，可配置；删除 job 时级联删除案例。
+
+### 20.5 检索与 LangGraph
+
+- `retrieve_cases(query: str, filters: dict, k: int = 3) -> list[CaseHit]`。
+- 混合检索：结构化过滤（DN 范围、PN、材料、阀型、verdict、source/sensitivity）+ 向量/关键词相似度。
+- `CaseHit`：`case_id`、`score`、`summary`、`drawing`、`cfd`、`process`、`review`、`created_at`。
+- ConversationGraph：
+  - `answer` 节点在用户问“上次类似阀门怎么做”时调用 `retrieve_cases`。
+  - 回答必须带 `case_id` 和“历史参考，不是当前结论”。
+  - `start_cfd` 可以展示相似案例，但不自动套用参数；用户确认后才预填。
+- CfdGraph/ReviewGraph：完成后调用 `write_case`；写入事件 `artifact/case_memory`。
+- 检索到的案例不改写当前 `cfd`/`verdict`；当前数值只来自当前 run。
+
+### 20.6 UI 与 API
+
+- `POST /api/cases/search`：`{query, filters, k}` → `{cases: [...]}`。
+- `GET /api/cases/{case_id}`：只读案例卡。
+- 对话里出现“相似案例”卡片：case_id、相似度、DN/PN/材料、verdict、确认状态、日期；点击查看只读摘要。
+- 报告增加“参考案例”区，不混入标准 CFD 指标。
+- 外部演示只检索 `source=synthetic`、`sensitivity=public`。
+
+### 20.7 合规与边界
+
+- 不索引原始 PDF、页面图像、厂商名称、客户信息、报价。
+- 内部案例默认不进入公开检索；外部演示只查合成案例。
+- 检索结果是建议，不是当前工程结论；不能把历史 ΔP/Kv 复制到当前报告。
+- 记录每次检索的 case_id 与使用位置，写入 trace。
+- 案例卡删除/保留策略可审计；支持按 job 删除。
+
+### 20.8 测试
+
+- `test_case_card_has_no_pdf_or_vendor_fields`：白名单过滤。
+- `test_case_index_upsert_and_search`：相似度排序。
+- `test_case_search_filters_by_dn_material_source`：过滤生效。
+- `test_internal_case_not_in_public_search`：公开检索只返回 synthetic/public。
+- `test_retrieved_case_does_not_change_current_verdict`：回答引用案例，但 `cfd` 不变。
+- `test_no_embedding_falls_back_to_metadata`：无 key 仍可按字段检索。
+
+### 20.9 阶段
+
+- P7（v1.1）：案例卡、SQLite 索引、检索工具、对话“相似案例”、合规过滤；约 2–3 天。
+- 不在 v1 验收范围内；v1 只做会话/任务/规则记忆。
