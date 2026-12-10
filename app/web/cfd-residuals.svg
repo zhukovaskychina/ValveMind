@@ -1,0 +1,80 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 340" width="960" height="340" role="img" aria-label="simpleFoam 残差收敛曲线：压力、Ux、湍动能、omega 在 620 步内降至 1e-4 以下">
+  <rect width="960" height="340" fill="#ffffff"/>
+  <g font-family="'Segoe UI', 'Microsoft YaHei', system-ui, sans-serif" font-size="12" fill="#666666">
+    <g>
+      <line x1="64" y1="22" x2="78" y2="22" stroke="#257de0" stroke-width="2"/>
+      <text x="84" y="26">压力 p</text>
+      <line x1="178" y1="22" x2="192" y2="22" stroke="#f47230" stroke-width="2"/>
+      <text x="198" y="26">Ux</text>
+      <line x1="256" y1="22" x2="270" y2="22" stroke="#00b894" stroke-width="2"/>
+      <text x="276" y="26">湍动能 k</text>
+      <line x1="358" y1="22" x2="372" y2="22" stroke="#f2a600" stroke-width="2"/>
+      <text x="378" y="26">ω</text>
+    </g>
+
+    <g stroke="#e7e7e7" stroke-width="1">
+      <line x1="64" y1="44" x2="820" y2="44"/>
+      <line x1="64" y1="93.6" x2="820" y2="93.6"/>
+      <line x1="64" y1="143.2" x2="820" y2="143.2"/>
+      <line x1="64" y1="192.8" x2="820" y2="192.8"/>
+      <line x1="64" y1="242.4" x2="820" y2="242.4" stroke-dasharray="4 4"/>
+      <line x1="64" y1="292" x2="820" y2="292"/>
+    </g>
+
+    <g fill="#666666" font-size="11" text-anchor="end">
+      <text x="54" y="48">1e0</text>
+      <text x="54" y="97.6">1e-1</text>
+      <text x="54" y="147.2">1e-2</text>
+      <text x="54" y="196.8">1e-3</text>
+      <text x="54" y="246.4">1e-4</text>
+      <text x="54" y="296">1e-5</text>
+    </g>
+
+    <g fill="#666666" font-size="11" text-anchor="middle">
+      <text x="64" y="314">0</text>
+      <text x="186" y="314">100</text>
+      <text x="308" y="314">200</text>
+      <text x="430" y="314">300</text>
+      <text x="552" y="314">400</text>
+      <text x="674" y="314">500</text>
+      <text x="796" y="314">600</text>
+    </g>
+
+    <text x="20" y="168" fill="#666666" font-size="11" text-anchor="middle" transform="rotate(-90 20 168)">残差</text>
+    <text x="820" y="332" fill="#666666" font-size="11" text-anchor="end">迭代步</text>
+
+    <g fill="none" stroke-width="2" stroke-linejoin="round" stroke-linecap="round">
+      <polyline stroke="#257de0" points="64,46.3 137,66.7 210,89.6 283,111.6 356,133.7 429,154.2 503,181.9 576,203.5 649,221.9 722,237.1 820,246.1"/>
+      <polyline stroke="#f47230" points="64,51.6 137,76.3 210,101 283,123.6 356,145.3 429,168.3 503,192.3 576,212 649,230 722,246.3 820,260.3"/>
+      <polyline stroke="#00b894" points="64,58.9 137,80 210,105.3 283,125.8 356,151.3 429,174.9 503,198.1 576,216.6 649,234.7 722,238.2 820,241"/>
+      <polyline stroke="#f2a600" points="64,63.7 137,86.1 210,108.5 283,130.9 356,156.6 429,179.8 503,202.3 576,217.4 649,223.5 722,226.5 820,233.7"/>
+    </g>
+
+    <g stroke-width="1" fill="none">
+      <path d="M820,233.7 L834,224" stroke="#f2a600"/>
+      <path d="M820,241 L834,242" stroke="#00b894"/>
+      <path d="M820,246.1 L834,260" stroke="#257de0"/>
+      <path d="M820,260.3 L834,278" stroke="#f47230"/>
+    </g>
+
+    <g stroke="#ffffff" stroke-width="1.5">
+      <circle cx="820" cy="233.7" r="3.6" fill="#f2a600"/>
+      <circle cx="820" cy="241" r="3.6" fill="#00b894"/>
+      <circle cx="820" cy="246.1" r="3.6" fill="#257de0"/>
+      <circle cx="820" cy="260.3" r="3.6" fill="#f47230"/>
+    </g>
+
+    <g font-size="11" fill="#444444">
+      <line x1="838" y1="224" x2="848" y2="224" stroke="#f2a600" stroke-width="2"/>
+      <text x="852" y="228">ω 1.2e-4</text>
+      <line x1="838" y1="242" x2="848" y2="242" stroke="#00b894" stroke-width="2"/>
+      <text x="852" y="246">k 9.6e-5</text>
+      <line x1="838" y1="260" x2="848" y2="260" stroke="#257de0" stroke-width="2"/>
+      <text x="852" y="264">p 8.4e-5</text>
+      <line x1="838" y1="278" x2="848" y2="278" stroke="#f47230" stroke-width="2"/>
+      <text x="852" y="282">Ux 4.1e-5</text>
+    </g>
+
+    <text x="700" y="238" fill="#999999" font-size="10">目标 1e-4</text>
+  </g>
+</svg>

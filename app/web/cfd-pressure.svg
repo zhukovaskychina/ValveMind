@@ -1,0 +1,94 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 400" width="960" height="400" role="img" aria-label="闸阀中截面相对压力示例云图，基准工况示意值">
+  <defs>
+    <clipPath id="domainP">
+      <path d="M60,160 H360 V105 H600 V160 H800 V280 H600 V335 H360 V280 H60 Z"/>
+    </clipPath>
+    <filter id="softP" x="-25%" y="-25%" width="150%" height="150%">
+      <feGaussianBlur stdDeviation="9"/>
+    </filter>
+    <filter id="softerP" x="-25%" y="-25%" width="150%" height="150%">
+      <feGaussianBlur stdDeviation="16"/>
+    </filter>
+    <linearGradient id="pbar" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#8f2320"/>
+      <stop offset=".125" stop-color="#c23b32"/>
+      <stop offset=".25" stop-color="#e06a61"/>
+      <stop offset=".375" stop-color="#f0a39c"/>
+      <stop offset=".5" stop-color="#efefef"/>
+      <stop offset=".625" stop-color="#cce3fd"/>
+      <stop offset=".75" stop-color="#84b9f3"/>
+      <stop offset=".875" stop-color="#338ced"/>
+      <stop offset="1" stop-color="#0e3d7e"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="960" height="400" fill="#ffffff"/>
+  <text x="40" y="28" font-family="'Segoe UI', 'Microsoft YaHei', system-ui, sans-serif" font-size="13" fill="#666666">2D 中截面 · 示例云图</text>
+
+  <g clip-path="url(#domainP)">
+    <rect x="60" y="105" width="740" height="230" fill="#efefef"/>
+    <g filter="url(#softerP)" opacity=".95">
+      <path d="M60,160 H360 V105 H455 V335 H360 V280 H60 Z" fill="#e8a99f"/>
+      <ellipse cx="210" cy="220" rx="150" ry="45" fill="#d97a6d" opacity=".55"/>
+      <ellipse cx="390" cy="135" rx="65" ry="32" fill="#e8a99f" opacity=".7"/>
+      <ellipse cx="390" cy="305" rx="65" ry="32" fill="#e8a99f" opacity=".7"/>
+      <ellipse cx="700" cy="220" rx="120" ry="55" fill="#f2c9c3" opacity=".8"/>
+      <ellipse cx="770" cy="220" rx="60" ry="38" fill="#f7d0cc" opacity=".7"/>
+    </g>
+    <g filter="url(#softP)">
+      <ellipse cx="500" cy="220" rx="62" ry="66" fill="#84b9f3" opacity=".85"/>
+      <ellipse cx="512" cy="220" rx="38" ry="48" fill="#338ced" opacity=".9"/>
+      <ellipse cx="522" cy="224" rx="20" ry="32" fill="#1757ac"/>
+      <path d="M540,180 C582,192 600,210 600,240 C600,270 582,288 540,300 L540,262 C562,252 566,236 560,220 C555,205 545,196 540,190 Z" fill="#84b9f3" opacity=".55"/>
+    </g>
+
+    <g fill="none" stroke="#ffffff" stroke-width="1" opacity=".6">
+      <ellipse cx="505" cy="220" rx="48" ry="56"/>
+      <ellipse cx="508" cy="220" rx="60" ry="70"/>
+      <path d="M560,170 C610,185 630,210 628,240 C626,270 606,292 566,306"/>
+      <path d="M574,160 C636,180 658,212 654,246 C650,280 626,304 580,320"/>
+    </g>
+
+    <g fill="none" stroke="#ffffff" stroke-width="1.1" opacity=".55">
+      <path d="M70,220 C180,220 320,220 440,220 C475,220 520,226 560,240 C640,265 730,264 795,260"/>
+      <path d="M70,198 C180,198 320,198 430,192 C465,188 500,183 540,200 C620,230 730,232 795,226"/>
+    </g>
+  </g>
+
+  <rect x="455" y="105" width="30" height="75" fill="#e9e9e6" stroke="#191919" stroke-width="2.2"/>
+  <rect x="455" y="260" width="30" height="75" fill="#e9e9e6" stroke="#191919" stroke-width="2.2"/>
+  <path d="M60,160 H360 V105 H600 V160 H800 V280 H600 V335 H360 V280 H60 Z" fill="none" stroke="#191919" stroke-width="2.2"/>
+
+  <rect x="460" y="28" width="20" height="62" fill="#e9e9e6" stroke="#666666" stroke-width="1.6" stroke-dasharray="5 4"/>
+  <line x1="470" y1="28" x2="470" y2="10" stroke="#666666" stroke-width="1.6" stroke-dasharray="5 4"/>
+
+  <g font-family="'Segoe UI', 'Microsoft YaHei', system-ui, sans-serif" fill="#191919" font-size="16">
+    <text x="72" y="148">入口</text>
+    <text x="738" y="148">出口</text>
+    <text x="500" y="170">阀座</text>
+  </g>
+  <g font-family="'Segoe UI', 'Microsoft YaHei', system-ui, sans-serif" font-size="14" fill="#666666">
+    <text x="500" y="62">闸板（示意）</text>
+    <line x1="498" y1="58" x2="482" y2="58" stroke="#999999" stroke-width="1"/>
+    <line x1="497" y1="166" x2="486" y2="180" stroke="#999999" stroke-width="1"/>
+  </g>
+
+  <g font-family="'Segoe UI', 'Microsoft YaHei', system-ui, sans-serif">
+    <text x="863" y="82" font-size="13" fill="#666666" text-anchor="middle">kPa</text>
+    <rect x="850" y="95" width="26" height="220" fill="url(#pbar)" stroke="#c2c2c2" stroke-width="1"/>
+    <g stroke="#c2c2c2" stroke-width="1">
+      <line x1="876" y1="99" x2="882" y2="99"/>
+      <line x1="876" y1="154" x2="882" y2="154"/>
+      <line x1="876" y1="209" x2="882" y2="209"/>
+      <line x1="876" y1="260" x2="882" y2="260"/>
+      <line x1="876" y1="311" x2="882" y2="311"/>
+    </g>
+    <g font-size="12" fill="#666666">
+      <text x="888" y="103">6</text>
+      <text x="888" y="158">4</text>
+      <text x="888" y="213">2</text>
+      <text x="888" y="264">0</text>
+      <text x="888" y="315">-2</text>
+    </g>
+  </g>
+</svg>
