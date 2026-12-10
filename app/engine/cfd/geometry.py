@@ -1,0 +1,156 @@
+from __future__ import annotations
+
+import csv
+from dataclasses import dataclass
+from pathlib import Path
+
+from app.params import Conditions, ValveParams
+
+
+@dataclass(frozen=True)
+class StandardDims:
+    dn: int
+    pn: int
+    face_to_face_mm: float
+    seat_bore_mm: float | None
+    gate_thickness_mm: float | None
+
+
+@dataclass
+class GeometrySpec:
+    polygon: list[tuple[float, float]]
+    boundaries: dict[str, list[tuple[int, int]]]
+    params: dict[str, float]
+    assumptions: list[str]
+
+
+def load_dimensions(path: Path) -> dict[tuple[int, int], StandardDims]:
+    lines = [
+        line
+        for line in Path(path).read_text(encoding="utf-8").splitlines()
+        if line.strip() and not line.lstrip().startswith("#")
+    ]
+    result: dict[tuple[int, int], StandardDims] = {}
+    for row in csv.DictReader(lines):
+        seat = (row.get("seat_bore_mm") or "").strip()
+        gate = (row.get("gate_thickness_mm") or "").strip()
+        dims = StandardDims(
+            dn=int(row["dn"]),
+            pn=int(row["pn"]),
+            face_to_face_mm=float(row["face_to_face_mm"]),
+            seat_bore_mm=float(seat) if seat else None,
+            gate_thickness_mm=float(gate) if gate else None,
+        )
+        result[(dims.dn, dims.pn)] = dims
+    return result
+
+
+def build_geometry(
+    valve: ValveParams,
+    conditions: Conditions,
+    table_path: Path = Path("data/standards/gate_valve_dimensions.csv"),
+) -> GeometrySpec:
+    pn = valve.pn if valve.pn is not None else 16
+    dimensions = load_dimensions(table_path)
+    key = (valve.dn, pn)
+    if key not in dimensions:
+        raise KeyError(key)
+    dims = dimensions[key]
+
+    dn = float(valve.dn)
+    assumptions: list[str] = []
+    if valve.pn is None:
+        assumptions.append("pn 未注明，按 PN16 标准表 demo 值取值")
+
+    if valve.seat_bore_mm is not None:
+        seat_bore = float(valve.seat_bore_mm)
+    elif dims.seat_bore_mm is not None:
+        seat_bore = float(dims.seat_bore_mm)
+        assumptions.append("seat_bore_mm 未在图纸注明，采用标准表 demo 值")
+    else:
+        seat_bore = 0.9 * dn
+        assumptions.append("seat_bore_mm 缺失，按 0.9D 取值")
+
+    if valve.gate_thickness_mm is not None:
+        gate_thickness = float(valve.gate_thickness_mm)
+    elif dims.gate_thickness_mm is not None:
+        gate_thickness = float(dims.gate_thickness_mm)
+        assumptions.append("gate_thickness_mm 未在图纸注明，采用标准表 demo 值")
+    else:
+        gate_thickness = 0.08 * dn
+        assumptions.append("gate_thickness_mm 缺失，按 0.08D 取值")
+
+    face_to_face = float(valve.face_to_face_mm)
+    upstream = float(conditions.upstream_length_d) * dn
+    downstream = float(conditions.downstream_length_d) * dn
+    pipe_h = dn
+    cavity_h = 1.2 * dn
+    half_pipe = pipe_h / 2
+    half_cavity = cavity_h / 2
+    gap = float(valve.opening_pct) / 100.0 * seat_bore
+    gate_bottom = -half_cavity + gap
+    if gate_bottom >= half_cavity:
+        gate_bottom = half_cavity - 1e-6
+        assumptions.append("开度对应的闸板缺口超过阀腔高度，按全开处理")
+
+    x_gate = face_to_face / 2
+    x_left = x_gate - gate_thickness / 2
+    x_right = x_gate + gate_thickness / 2
+
+    polygon = [
+        (-upstream, half_pipe),
+        (0.0, half_pipe),
+        (0.0, half_cavity),
+        (x_left, half_cavity),
+        (x_left, gate_bottom),
+        (x_right, gate_bottom),
+        (x_right, half_cavity),
+        (face_to_face, half_cavity),
+        (face_to_face, half_pipe),
+        (face_to_face + downstream, half_pipe),
+        (face_to_face + downstream, -half_pipe),
+        (face_to_face, -half_pipe),
+        (face_to_face, -half_cavity),
+        (0.0, -half_cavity),
+        (0.0, -half_pipe),
+        (-upstream, -half_pipe),
+        (-upstream, half_pipe),
+    ]
+
+    boundaries = {
+        "inlet": [(15, 16)],
+        "outlet": [(9, 10)],
+        "wall": [
+            (0, 1),
+            (1, 2),
+            (2, 3),
+            (6, 7),
+            (7, 8),
+            (10, 11),
+            (11, 12),
+            (12, 13),
+            (13, 14),
+            (14, 15),
+        ],
+        "gate": [(3, 4), (4, 5), (5, 6)],
+    }
+
+    assumptions.append("2D 中截面模板；几何为 demo 近似，未做实验验证")
+
+    return GeometrySpec(
+        polygon=polygon,
+        boundaries=boundaries,
+        params={
+            "dn": dn,
+            "pn": float(pn),
+            "face_to_face_mm": face_to_face,
+            "seat_bore_mm": seat_bore,
+            "gate_thickness_mm": gate_thickness,
+            "gap_mm": gap,
+            "upstream_mm": upstream,
+            "downstream_mm": downstream,
+            "cavity_h_mm": cavity_h,
+            "pipe_h_mm": pipe_h,
+        },
+        assumptions=assumptions,
+    )
