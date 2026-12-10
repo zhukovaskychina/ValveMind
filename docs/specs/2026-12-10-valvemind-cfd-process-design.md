@@ -15,6 +15,7 @@
 - 后端报告形状对齐 chat-first UI；引擎模型与 UI 形状之间加适配层。
 - 子任务协作先用子图，supervisor 与 `Send` 留到 v1.1。
 - v1.1 增加案例检索：结构化案例卡 + 混合检索，不索引原始 PDF。
+- v1.2 增加知识库 RAG：标准/工艺文档入库、混合检索、引用 grounding；不替代规则和 CFD。
 
 ## 1. 目标
 
@@ -37,6 +38,7 @@
 - 不做任意代码执行；自定义图只在受限沙箱内运行，且只读后处理数据。
 - 不做多 Agent 自治；v1 用子图编排，supervisor 留到 v1.1。
 - v1 不做跨 job 案例检索；v1.1 只索引结构化案例卡，不索引原始 PDF。
+- v1/v1.1 不做知识库 RAG；v1.2 只入库授权/公开文档，标准全文不进仓库/外发演示。
 - 外发演示只用合成样例；厂商 PDF 仅内部测试。
 
 ## 3. 约束
@@ -56,6 +58,7 @@
 - VL 模型只负责图纸→结构化字段，不参与 CFD/工艺判定；v1 仍用 mock 抽取。
 - UI v1 只开放水；空气/蒸汽/油标记为暂不支持。
 - 案例检索只索引结构化案例卡；不索引原始 PDF、图像、厂商/客户信息；内部案例默认不进入公开检索。
+- 知识库只入库授权/公开文档；标准全文不复制到仓库/外发演示；引用必须带文档、条款、版本；RAG 不生成工艺路线、不改 CFD verdict。
 
 ## 4. 方案选择
 
@@ -367,6 +370,10 @@ v1 规则需人工审核；规则文件带 `review_status: draft|reviewed` 和 `
 | GET | `/api/jobs/{id}/artifacts/{name}` | 云图/残差图/自定义图/PDF |
 | POST | `/api/cases/search` | 案例检索（v1.1；结构化案例卡） |
 | GET | `/api/cases/{case_id}` | 只读案例卡（v1.1） |
+| POST | `/api/knowledge/search` | 知识库检索（v1.2） |
+| GET | `/api/knowledge/docs` | 文档列表（v1.2） |
+| GET | `/api/knowledge/docs/{doc_id}` | 文档元数据/片段（v1.2） |
+| POST | `/api/knowledge/ingest` | 管理端入库（v1.2，演示不暴露） |
 | GET | `/api/health` | OpenFOAM/gmsh/LLM/VL/sandbox/embedding 状态 |
 
 `POST /api/analyze` 保留为兼容别名，内部转发到 `POST /api/jobs`。
@@ -391,7 +398,7 @@ v1 规则需人工审核；规则文件带 `review_status: draft|reviewed` 和 `
 
 ### 11.4 存储与并发
 
-- SQLite 表：`jobs`、`runs`、`events`、`reviews`、`artifacts`；v1.1 增加 `case_memory`。
+- SQLite 表：`jobs`、`runs`、`events`、`reviews`、`artifacts`；v1.1 增加 `case_memory`；v1.2 增加 `knowledge_docs`/`knowledge_chunks`。
 - “单并发”指重任务信号量：同一时刻只跑一个 OpenFOAM 或一个沙箱；ConversationGraph/ReviewGraph 等轻量图可在同一 event loop 并发恢复，不占重任务槽位。这样 CFD 运行中可以确认工艺。
 - 超时 15 分钟；取消 kill 进程组；失败保留日志和中间产物。
 - 检查点与 jobs 表分离；每个 run 的 `thread_id` 写入 `runs`。
@@ -409,6 +416,7 @@ v1 规则需人工审核；规则文件带 `review_status: draft|reviewed` 和 `
 - 无 LLM/key 时自定义图入口禁用，提示“需要启用 LLM”；标准图不受影响。
 - 开度 < 100% 时运行卡显示“用户 case”和“100% 参考 case”两个 solve 子阶段。
 - 相似案例（v1.1）：对话里出现“相似案例”卡片，显示 case_id、相似度、DN/PN/材料、verdict、确认状态；标注“历史参考，不是当前结论”。
+- 知识库（v1.2）：回答带引用 `[标准 §条款]`；引用卡片显示文档/条款/版本；报告增加“参考规范”区；无命中不编造条款。
 - 报告 Tab：图纸 / 校验 / 工艺 / CFD / 过程 / JSON；自定义图作为独立 Tab 或 CFD 页内的“自定义图”区。
 - 抽取状态：`Mock 抽取` / `VL 抽取`；低置信度字段标“待确认”。
 - 介质：v1 只开放水；空气/蒸汽/油显示“暂不支持”。
@@ -449,12 +457,18 @@ app/
       case_card.py
       index.py
       retrieve.py
+    knowledge_rag.py     RAG context + citation validation
     llm/
       client.py
       prompts.py
       grounding.py
     checkpointer.py
     service.py           RunService
+  knowledge/             v1.2 知识库 RAG
+    ingest.py
+    chunk.py
+    index.py
+    retrieve.py
   engine/                纯工具，不依赖 LangGraph
     extract.py           PDF→PNG + Extractor(mock/VL)
     checks.py
@@ -504,6 +518,7 @@ outputs/jobs/<job_id>/
 - 开度<100% 时两个 case 都跑；开度=100% 只跑一次；reference 失败不阻断 user verdict。
 - 无 LLM 时自定义图禁用；标准图正常。
 - 案例记忆：结构化案例卡、白名单字段、公开/内部检索隔离、引用案例不改当前 verdict。
+- 知识库：条款切分、引用返回、公开/内部过滤、无命中不编造条款、RAG 不改规则/verdict。
 - 外发演示路径只用合成样例；厂商 PDF 不进入 demo 数据目录。
 
 集成：
@@ -559,8 +574,10 @@ outputs/jobs/<job_id>/
 | P5 | 自定义图沙箱 + VL 适配接口（mock/VL 切换） | 2–3 天 |
 | P6 | 测试、演示脚本、验收文档 | 2 天 |
 | P7 | 案例记忆（v1.1）：结构化案例卡、混合检索、合规过滤 | 2–3 天 |
+| P8 | 知识库入库与混合检索（v1.2） | 2–3 天 |
+| P9 | RAG 回答、引用 grounding、ReviewGraph 引用（v1.2） | 2 天 |
 
-合计约 3–4 周；LangGraph 长任务恢复、沙箱和 CFD 网格调参是主要不确定项；P7 为 v1.1。
+合计约 4–5 周；LangGraph 长任务恢复、沙箱和 CFD 网格调参是主要不确定项；P7–P9 为 v1.1/v1.2。
 
 ## 17. 已由我决定的事项
 
@@ -581,6 +598,7 @@ outputs/jobs/<job_id>/
 - UI v1 只开放水；verdict 三态；工艺选项仅元数据。
 - 后端报告形状对齐 chat-first UI；引擎模型与 UI 形状之间加适配层。
 - v1.1 增加案例检索：结构化案例卡 + 混合检索；不索引原始 PDF；内部案例不进入公开检索。
+- v1.2 增加知识库 RAG：授权/公开文档入库、混合检索、引用 grounding；不替代规则/CFD。
 
 ## 18. 已确认（2026-12-10）
 
@@ -1060,6 +1078,7 @@ LIBS       = numpy, pandas, matplotlib, scipy, meshio
 15. 用户开度 < 100% 时同时跑用户 case 和 100% 参考 case；开度=100% 时只跑一次；参考 case 失败不阻断用户 case verdict。
 16. 无 LLM/key 时自定义图不可用，不做模板兜底；标准图不受影响。
 17. v1.1 增加案例检索：只索引结构化案例卡，不索引原始 PDF；内部/厂商案例不进入公开检索。
+18. v1.2 增加知识库 RAG：授权/公开文档入库、混合检索、引用 grounding；不替代规则/CFD。
 
 ---
 
@@ -1074,6 +1093,7 @@ LIBS       = numpy, pandas, matplotlib, scipy, meshio
 | 规则记忆 | 工艺规则、人工复核 | YAML + DB | v1 |
 | 偏好记忆 | 单位、默认阈值、网格等级、审核人 | `user_prefs` 表/JSON | v1.1 |
 | 案例记忆 | 历史 job 的结构化案例卡 | SQLite + 向量/混合检索 | v1.1 |
+| 知识库 | 标准/工艺文档片段与引用 | SQLite FTS + 向量/混合检索 | v1.2 |
 
 - v1 不索引原始 PDF、不把厂商图纸放进向量库。
 - v1.1 的案例检索只使用结构化、可审计的案例卡。
@@ -1154,6 +1174,7 @@ LIBS       = numpy, pandas, matplotlib, scipy, meshio
   - `start_cfd` 可以展示相似案例，但不自动套用参数；用户确认后才预填。
 - CfdGraph/ReviewGraph：完成后调用 `write_case`；写入事件 `artifact/case_memory`。
 - 检索到的案例不改写当前 `cfd`/`verdict`；当前数值只来自当前 run。
+- 知识库检索见 §21；`MemoryRouter` 按意图选择 case/knowledge/both。
 
 ### 20.6 UI 与 API
 
@@ -1184,3 +1205,120 @@ LIBS       = numpy, pandas, matplotlib, scipy, meshio
 
 - P7（v1.1）：案例卡、SQLite 索引、检索工具、对话“相似案例”、合规过滤；约 2–3 天。
 - 不在 v1 验收范围内；v1 只做会话/任务/规则记忆。
+
+---
+
+## 21. 知识库与 RAG（v1.2）
+
+### 21.1 目标与边界
+
+- 让 Agent 能回答“标准怎么说、某材料怎么处理、NDT 比例、试验压力”等问题，并给出文档/条款引用。
+- **不替代**确定性工艺规则、CFD 计算和人工审核；RAG 只做解释、引用和辅助检索。
+- v1.2 范围：标准/工艺文档入库、混合检索、引用 grounding、ReviewGraph 引用。
+- 不做：自动从标准生成完整工艺路线、用 RAG 改 CFD verdict、全文复制标准。
+
+### 21.2 知识来源与合规
+
+允许入库：
+
+- 已授权的 GB/T、API、ASME、ASTM 标准副本。
+- 公司内部工艺规范、作业指导书、流转卡、NDT/热处理规程（需授权）。
+- 公开材料数据表、公开技术手册。
+- 合成/示例规范文档（外发演示用）。
+
+禁止入库：
+
+- 厂商图纸 PDF、客户资料、报价、联系人。
+- 未授权的标准全文。
+- 任何带敏感标记且未脱敏的文档。
+
+- 仓库只提交合成/公开样例；标准全文不入库、不转发、不截图。
+- 文档元数据必须包含：`doc_id`、`title`、`standard`、`version`、`effective_date`、`source`、`sensitivity`、`language`、`tags`。
+- `sensitivity=internal` 的文档不进入公开演示检索。
+
+### 21.3 入库与切分
+
+```text
+PDF/DOCX/MD/HTML/TXT
+  → 文本提取（PyMuPDF/python-docx；扫描件 OCR 可选）
+  → 按条款/标题切分（保留 clause/section/page）
+  → 元数据校验
+  → embedding（可选）
+  → knowledge_docs / knowledge_chunks
+```
+
+- 切分优先按条款号（如 `5.3`、`A.2`）和标题；表格不拆；chunk 800–1200 tokens，overlap 100。
+- 每个 chunk 带 `doc_id`、`clause`、`section`、`page`、`version`、`effective_date`、`sensitivity`。
+- 版本更新：新版本 upsert，旧版本标记 `superseded`；报告引用具体版本。
+- 元数据缺失或 `sensitivity` 未知 → 拒绝入库，不猜。
+
+### 21.4 存储与索引
+
+- 表 `knowledge_docs`：文档元数据、版本、来源、敏感级别、状态。
+- 表 `knowledge_chunks`：`chunk_id`、`doc_id`、`clause`、`section`、`page`、`text`、`metadata_json`、`embedding`。
+- `KnowledgeIndex` 协议：`upsert_doc(doc)`、`search(query, filters, k)`、`delete_doc(doc_id)`。
+- v1.2 实现 `NumpyKnowledgeIndex` + SQLite FTS5：
+  - 关键词检索：FTS5/BM25。
+  - 向量检索：numpy 余弦。
+  - 融合：RRF 或加权分数；支持 metadata 过滤。
+- `EmbeddingClient` 可选；无 key 时用 FTS5 关键词，不阻塞检索。
+- 以后换 pgvector/sqlite-vec，接口不变。
+
+### 21.5 检索与 LangGraph
+
+- `search_knowledge(query, filters, k=6, public_only=False) -> list[KnowledgeHit]`。
+- `KnowledgeHit`：`chunk_id`、`doc_id`、`title`、`standard`、`clause`、`page`、`text`、`score`、`version`、`effective_date`、`source`、`sensitivity`。
+- 过滤：标准号、条款、材料、阀型、版本、source/sensitivity。
+- ConversationGraph：
+  - `router` 识别 `ask_knowledge` 意图（“标准怎么说/某材料要求/NDT 比例”）。
+  - `retrieve_knowledge` 调用 `search_knowledge`；`answer` 使用命中片段并带引用。
+  - 无命中 → 明确说“知识库未收录”，不编造条款。
+- IntakeGraph/ReviewGraph：
+  - `suggest_process` 可给工艺行附加 `knowledge_refs`（标准/条款）。
+  - ReviewGraph 在请求补热处理/NDT/粗糙度时，展示相关条款，帮助工程师决策。
+- `MemoryRouter`：按意图选择 case / knowledge / both；回答分别标注“历史案例”和“规范引用”。
+- RAG 不生成工艺路线、不修改 `cfd`/`verdict`；规则和 CFD 仍是权威。
+
+### 21.6 引用与 grounding
+
+- 规范性回答必须带引用：`[GB/T 12234 §5.3]` 或 `[内部工艺规范 §4.2]`。
+- 回答里的条款号必须出现在检索命中的 metadata 中；否则回退为“请查原文”。
+- 显示文档版本/生效日期；过期标准给 warning。
+- 不复制大段标准原文；只给短引用/摘要。
+- 引用来源写入 trace：`doc_id`、`chunk_id`、`clause`、`version`。
+
+### 21.7 UI 与 API
+
+- `POST /api/knowledge/search`：`{query, filters, k}` → `{hits: [...]}`。
+- `GET /api/knowledge/docs`：文档列表/元数据。
+- `GET /api/knowledge/docs/{doc_id}`：元数据 + 片段（受限文档不返回全文）。
+- `POST /api/knowledge/ingest`：管理端入库；演示环境不暴露。
+- 对话回答带引用 chip；点击显示“文档/条款/版本/片段”。
+- 报告增加“参考规范”区；工艺行可显示 `knowledge_refs`。
+- 知识库搜索页/Tab：按标准、材料、阀型过滤；公开演示只查 synthetic/public。
+
+### 21.8 测试与评估
+
+- `test_chunk_preserves_clause_number`：切分后 clause 不丢。
+- `test_ingest_rejects_missing_sensitivity`：元数据缺失拒绝入库。
+- `test_search_returns_citation`：命中带 doc/clause/version。
+- `test_public_only_filters_internal_docs`：内部文档不出现在公开检索。
+- `test_no_hit_does_not_invent_clause`：无命中回答“未收录”。
+- `test_citation_numbers_exist_in_hits`：回答条款号必须在命中 metadata 中。
+- `test_rag_does_not_override_process_rule_or_verdict`：RAG 不改进程/CFD。
+- `test_fts_fallback_without_embedding`：无 embedding 仍可关键词检索。
+- 评估集：20 条标准/工艺问答；recall@5、引用准确率、无答案率。
+
+### 21.9 阶段
+
+- P8（v1.2）：文档入库、切分、FTS/向量混合索引、检索 API；2–3 天。
+- P9（v1.2）：ConversationGraph RAG 回答、引用 grounding、ReviewGraph 引用、UI；2 天。
+- v1.2 不进入 v1 验收；v1 只做会话/任务/规则记忆。
+
+### 21.10 本次决定
+
+1. 知识库只入库授权/公开文档；标准全文不进仓库/外发演示。
+2. RAG 只做解释和引用，不生成工艺路线、不改 CFD verdict。
+3. 检索用混合索引（FTS5 + 向量），无 embedding 时退化为关键词。
+4. 规范性回答必须带文档/条款/版本引用；无命中不编造。
+5. v1.2 先做 `NumpyKnowledgeIndex`，以后换 pgvector/sqlite-vec。
