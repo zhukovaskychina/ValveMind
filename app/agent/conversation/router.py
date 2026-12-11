@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 from dataclasses import dataclass, field
 from typing import Literal
@@ -69,29 +70,109 @@ def _rule_intent(text: str) -> Intent:
     return Intent("answer", params, text)
 
 
-def route(text: str, report: dict | None = None, client=None) -> Intent:
-    intent = _rule_intent(text)
-    if client is None or intent.kind != "answer":
-        return intent
+_PARAM_BOUNDS = {
+    "flow": (0.0, 1_000_000.0),
+    "outlet_pressure_mpa": (0.0, 1000.0),
+    "opening_pct": (0.0, 100.0),
+    "temperature_c": (-273.15, 2000.0),
+}
 
+_ROUTER_PROMPT = (
+    "You route messages for a valve-engineering assistant. Choose exactly one kind:\n"
+    "- start_cfd: run a new hydraulic CFD analysis\n"
+    "- rerun: rerun the existing case after a parameter change\n"
+    "- ask_knowledge: ask about standards, clauses, or documentary evidence\n"
+    "- confirm_process: confirm or freeze the process route\n"
+    "- custom_plot: request a custom chart from existing results\n"
+    "- export: export or download the report\n"
+    "- clarify: the request is ambiguous or required information is missing\n"
+    "- answer: answer a question about the current drawing or result\n"
+    'Return ONLY JSON: {"kind": "...", "params": {...}, "text": "..."}.\n'
+    "params may contain only flow (m3/h), outlet_pressure_mpa, opening_pct (0-100), "
+    "temperature_c. Include a parameter only when the user stated it explicitly. "
+    "Never invent values."
+)
+
+
+def _strip_fence(text: str) -> str:
+    text = text.strip()
+    if text.startswith("```"):
+        text = re.sub(r"^```[A-Za-z]*\s*", "", text)
+        if text.endswith("```"):
+            text = text[:-3]
+    return text.strip()
+
+
+def _clean_params(raw) -> dict | None:
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict):
+        return None
+    params: dict = {}
+    for key, value in raw.items():
+        bounds = _PARAM_BOUNDS.get(key)
+        if bounds is None or isinstance(value, bool):
+            continue
+        if not isinstance(value, (int, float)) or not math.isfinite(float(value)):
+            continue
+        low, high = bounds
+        if low <= float(value) <= high:
+            params[key] = float(value)
+    return params
+
+
+def _parse_model_intent(response: str) -> Intent | None:
+    try:
+        data = json.loads(_strip_fence(response))
+    except (json.JSONDecodeError, TypeError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    kind = data.get("kind")
+    if kind not in IntentKind.__args__:
+        return None
+    params = _clean_params(data.get("params"))
+    if params is None:
+        return None
+    text = data.get("text")
+    if text is not None and not isinstance(text, str):
+        text = None
+    return Intent(kind, params, text)
+
+
+def _report_context(report: dict | None) -> dict | None:
+    if not isinstance(report, dict):
+        return None
+    cfd = report.get("cfd")
+    if not isinstance(cfd, dict):
+        cfd = {}
+    return {
+        "status": report.get("status"),
+        "results": cfd.get("results") or {},
+        "verdict": cfd.get("verdict") or {},
+    }
+
+
+def _model_intent(text: str, report: dict | None, client) -> Intent | None:
+    payload = {"message": text}
+    context = _report_context(report)
+    if context is not None:
+        payload["last_report"] = context
     try:
         response = client.chat(
             [
-                {
-                    "role": "system",
-                    "content": (
-                        "Classify the user's intent as one of: answer, clarify, start_cfd, "
-                        "rerun, confirm_process, custom_plot, export, ask_knowledge. Return "
-                        "JSON with kind, params, text. Never invent parameters."
-                    ),
-                },
-                {"role": "user", "content": text},
+                {"role": "system", "content": _ROUTER_PROMPT},
+                {"role": "user", "content": json.dumps(payload, ensure_ascii=False)},
             ]
         )
-        data = json.loads(response)
-        kind = data.get("kind")
-        if kind in IntentKind.__args__:
-            return Intent(kind, data.get("params", {}), data.get("text"))
     except Exception:
-        pass
-    return intent
+        return None
+    return _parse_model_intent(response)
+
+
+def route(text: str, report: dict | None = None, client=None) -> Intent:
+    if client is not None and text.strip():
+        intent = _model_intent(text, report, client)
+        if intent is not None:
+            return intent
+    return _rule_intent(text)

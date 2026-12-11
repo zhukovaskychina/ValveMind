@@ -37,11 +37,15 @@ def _with_event(state: dict, action: str, title: str, body: str = "") -> list[di
     return events
 
 
-def build_conversation_graph(checkpointer, run_service, knowledge=None):
+def build_conversation_graph(checkpointer, run_service, knowledge=None, client=None):
     graph = StateGraph(ConversationState)
 
     def router(state: dict) -> dict:
-        intent = route(_last_text(state.get("messages", [])), state.get("last_report"))
+        intent = route(
+            _last_text(state.get("messages", [])),
+            state.get("last_report"),
+            client=client,
+        )
         return {
             "intent": intent.kind,
             "params": intent.params,
