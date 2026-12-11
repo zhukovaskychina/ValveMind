@@ -411,7 +411,7 @@ def test_knowledge_answer_does_not_change_report():
 - `similar_cases(card, k=5)`：按 dn/pn/材料完全匹配 + 开度/压降距离打分。
 - `sensitivity` 默认 `public`；`internal` 案例公开检索不返回。
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 ```python
 def test_case_card_excludes_raw_drawing(tmp_path):
@@ -427,7 +427,7 @@ def test_internal_case_not_in_public_search(tmp_path):
     assert store.search("DN150", public_only=False)
 ```
 
-- [ ] **Step 2–5:** 失败 → 实现 → 通过 → 提交 `feat(valvemind): add structured case memory`
+- [x] **Step 2–5:** 失败 → 实现 → 通过 → 提交 `feat(valvemind): add structured case memory`
 
 ---
 
