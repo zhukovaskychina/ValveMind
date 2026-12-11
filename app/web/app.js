@@ -2340,7 +2340,81 @@
     renderChat();
   }
 
-  function route(job, text) {
+  function routeParams(params = {}) {
+    const mapped = {};
+    if (params.flow != null) mapped.flow = params.flow;
+    if (params.outlet_pressure_mpa != null) mapped.outletPressure = params.outlet_pressure_mpa;
+    if (params.opening_pct != null) mapped.opening = params.opening_pct;
+    if (params.temperature_c != null) mapped.temp = params.temperature_c;
+    return mapped;
+  }
+
+  function routeReportContext(job) {
+    const cfd = job?.report?.cfd;
+    if (!cfd) return null;
+    return {
+      status: job.status,
+      cfd: { results: cfd.metrics || {}, verdict: cfd.verdict || {} }
+    };
+  }
+
+  async function fetchRemoteIntent(job, text) {
+    const api = API();
+    if (!api || !state.me || state.me.id === 0) return null;
+    const timeout = new Promise(resolve => setTimeout(() => resolve(null), 8000));
+    const request = api.routeMessage(text, routeReportContext(job)).catch(() => null);
+    return Promise.race([request, timeout]);
+  }
+
+  function applyRemoteIntent(job, text, intent) {
+    if (!intent) return false;
+    const params = routeParams(intent.params);
+    const hasParams = Object.keys(params).length > 0;
+    switch (intent.kind) {
+      case 'start_cfd':
+        if (!job.report) return false;
+        if (anyRunningRun()) {
+          addAssistant(job, '分析正在运行，完成后我会把结果贴在这里。你也可以在运行卡里停止。', []);
+          renderChat();
+          return true;
+        }
+        if (hasParams) startAnalysis(job, { ...baseParams(job), ...params });
+        else if (job.awaitingCfd) startAnalysis(job, baseParams(job));
+        else if (job.report.cfd?.status === 'ok') postCfdAnswer(job);
+        else postCfdProposal(job);
+        return true;
+      case 'rerun':
+        if (!job.report) return false;
+        if (hasParams) startRerun(job, { ...(job.params || {}), ...params });
+        else postRerunForm(job);
+        return true;
+      case 'ask_knowledge':
+        answerKnowledge(job, text);
+        return true;
+      case 'confirm_process':
+        if (!job.report) return false;
+        postApproval(job);
+        return true;
+      case 'export':
+        if (!job.report) return false;
+        downloadJson(job);
+        return true;
+      case 'custom_plot':
+        requestCustomPlot(job);
+        return true;
+      default:
+        return false;
+    }
+  }
+
+  function postRerunForm(job) {
+    addAssistant(job, '调整开度、流量或网格后重算。其它工况保持不变。', [
+      { type: 'toolform', kind: 'rerun', values: job.params || baseParams(job), submitted: false }
+    ]);
+    renderChat();
+  }
+
+  function routeLocal(job, text) {
     const t = text.trim();
     const cfd = job.report?.cfd;
 
@@ -2493,10 +2567,16 @@
   function respond(job, text) {
     const typing = addAssistant(job, '', [{ type: 'typing' }]);
     renderChat();
-    setTimeout(() => {
+    setTimeout(async () => {
+      if (!job.messages.includes(typing)) return;
+      const remote = job.report ? await fetchRemoteIntent(job, text) : null;
       if (!job.messages.includes(typing)) return;
       job.messages = job.messages.filter(m => m !== typing);
-      route(job, text);
+      if (remote && applyRemoteIntent(job, text, remote)) {
+        renderChat();
+        return;
+      }
+      routeLocal(job, text);
       renderChat();
     }, 420);
   }

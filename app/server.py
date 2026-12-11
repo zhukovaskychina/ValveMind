@@ -13,6 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from langgraph.types import Command
 from pydantic import ValidationError
 
+from app.agent.conversation.router import route
 from app.agent.knowledge_rag import answer_question
 from app.agent.memory import CaseStore, similar_cases
 from app.auth import AuthError, AuthStore, SESSION_COOKIE
@@ -657,6 +658,19 @@ def search_cases(payload: dict = Body(...),) -> dict:
     if not isinstance(filters, dict):
         raise HTTPException(status_code=422, detail="filters must be an object")
     return {"cases": case_store.search(query, filters=filters, k=k, public_only=True)}
+
+
+@app.post("/api/route")
+def route_message(request: Request, payload: dict = Body(...)) -> dict:
+    _require_user(request)
+    text = str(payload.get("message", "")).strip()
+    if not text:
+        raise HTTPException(status_code=422, detail="message is required")
+    report = payload.get("report")
+    if report is not None and not isinstance(report, dict):
+        raise HTTPException(status_code=422, detail="report must be an object")
+    intent = route(text, report, client=build_client_from_env())
+    return {"kind": intent.kind, "params": intent.params, "text": intent.text}
 
 
 def _conversation_owner(user: dict) -> int | None:

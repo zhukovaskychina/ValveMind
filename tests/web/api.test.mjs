@@ -14,6 +14,22 @@ test('startRun posts to /runs', async () => {
   assert.equal(calls[0][1], 'POST');
 });
 
+test('routeMessage posts the message and compact report', async () => {
+  const calls = [];
+  const api = createApi(async (url, opts) => {
+    calls.push([url, opts.method, opts.body]);
+    return { ok: true, json: async () => ({ kind: 'start_cfd', params: {} }) };
+  });
+  const out = await api.routeMessage('跑一版', { status: 'done', cfd: {} });
+  assert.equal(out.kind, 'start_cfd');
+  assert.equal(calls[0][0], '/api/route');
+  assert.equal(calls[0][1], 'POST');
+  assert.deepEqual(JSON.parse(calls[0][2]), {
+    message: '跑一版',
+    report: { status: 'done', cfd: {} },
+  });
+});
+
 test('conversation api creates and appends messages', async () => {
   const calls = [];
   const api = createApi(async (url, opts) => {

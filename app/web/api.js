@@ -145,6 +145,13 @@ export function createApi(fetchImpl = (...args) => fetch(...args)) {
         body: JSON.stringify(caseCard ? { case: caseCard, k } : { query, filters, k }),
       });
     },
+    routeMessage(message, report = null) {
+      return request('/api/route', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message, report }),
+      });
+    },
     listConversations() {
       return request('/api/conversations');
     },
