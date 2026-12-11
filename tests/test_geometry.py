@@ -43,3 +43,9 @@ def test_opening_changes_gate_gap():
 def test_unknown_dn_raises():
     with pytest.raises(KeyError):
         build_geometry(valve(dn=550), conditions(), TABLE)
+
+
+def test_full_open_gate_clears_the_bore():
+    geom = build_geometry(valve(opening_pct=100), conditions(), TABLE)
+    gate_bottom = geom.polygon[4][1]
+    assert gate_bottom >= geom.params["pipe_h_mm"] / 2 - 1e-6

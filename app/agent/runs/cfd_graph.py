@@ -61,6 +61,9 @@ def _with_event(state: dict, stage: str, title: str, body: str = "") -> list[dic
 def _case_dir(case):
     if isinstance(case, dict):
         return case.get("case_dir") or case.get("path")
+    case_dir = getattr(case, "case_dir", None)
+    if case_dir is not None:
+        return str(case_dir)
     return case
 
 

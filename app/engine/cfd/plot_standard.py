@@ -17,6 +17,19 @@ def _read_csv(path: Path) -> list[dict[str, str]]:
         return list(csv.DictReader(handle))
 
 
+def _edge_labels(
+    xs: np.ndarray, ys: np.ndarray
+) -> tuple[tuple[float, float], tuple[float, float]]:
+    x_min, x_max = float(xs.min()), float(xs.max())
+    span = max(x_max - x_min, 1e-9)
+
+    def y_at(x: float) -> float:
+        band = np.abs(xs - x) <= span * 0.01
+        return float(np.median(ys[band])) if band.any() else 0.0
+
+    return (x_min, y_at(x_min)), (x_max, y_at(x_max))
+
+
 def _field_plot(
     xs: np.ndarray,
     ys: np.ndarray,
@@ -31,8 +44,9 @@ def _field_plot(
         artist = ax.scatter(xs, ys, c=values, cmap="viridis", s=60)
     fig.colorbar(artist, ax=ax, label=label)
     if len(xs):
-        ax.text(xs[0], ys[0], "inlet", fontsize=9, ha="left", va="bottom")
-        ax.text(xs[-1], ys[-1], "outlet", fontsize=9, ha="right", va="top")
+        (x_in, y_in), (x_out, y_out) = _edge_labels(xs, ys)
+        ax.text(x_in, y_in, "inlet", fontsize=9, ha="left", va="center")
+        ax.text(x_out, y_out, "outlet", fontsize=9, ha="right", va="center")
     ax.set_aspect("equal", adjustable="box")
     ax.set_xlabel("x [mm]")
     ax.set_ylabel("y [mm]")

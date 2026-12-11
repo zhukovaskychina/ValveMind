@@ -10,3 +10,7 @@ data/real-eval/v1/pages/
 *.safetensors
 *.pt
 *.log
+
+outputs/jobs/
+app/demo/*.pdf.tmp
+data/external/

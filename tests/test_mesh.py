@@ -22,3 +22,46 @@ def test_generate_mesh_writes_2d_mesh(tmp_path):
     assert (tmp_path / "mesh.msh").exists()
     assert info.cells > 100
     assert set(info.groups) >= {"inlet", "outlet", "wall", "gate"}
+
+
+def test_mesh_is_built_in_metres(tmp_path):
+    import meshio
+
+    generate_mesh(geom(), "coarse", tmp_path)
+    points = meshio.read(tmp_path / "mesh.msh").points
+    assert points[:, 0].min() == pytest.approx(-0.75, abs=1e-6)
+    assert points[:, 0].max() == pytest.approx(1.78, abs=1e-6)
+    assert points[:, 1].max() == pytest.approx(0.09, abs=1e-6)
+
+
+def test_mesh_uses_prisms_not_tetrahedra(tmp_path):
+    import meshio
+
+    generate_mesh(geom(), "coarse", tmp_path)
+    mesh = meshio.read(tmp_path / "mesh.msh")
+    types = {cell.type for cell in mesh.cells if cell.dim == 3}
+    assert types == {"wedge"}
+
+
+def test_set_patch_types_marks_empty_and_wall(tmp_path):
+    from app.engine.cfd.mesh import _set_patch_types
+
+    path = tmp_path / "constant" / "polyMesh" / "boundary"
+    path.parent.mkdir(parents=True)
+    path.write_text(
+        """boundary
+{
+    inlet { type patch; inGroups 1(patch); nFaces 2; startFace 0; }
+    outlet { type patch; inGroups 1(patch); nFaces 2; startFace 2; }
+    wall { type patch; inGroups 1(patch); nFaces 2; startFace 4; }
+    gate { type patch; inGroups 1(patch); nFaces 2; startFace 6; }
+    frontAndBack { type patch; inGroups 1(patch); nFaces 8; startFace 8; }
+}
+"""
+    )
+    _set_patch_types(tmp_path)
+    text = path.read_text()
+    assert "frontAndBack { type empty;" in text
+    assert "wall { type wall;" in text
+    assert "gate { type wall;" in text
+    assert "inlet { type patch;" in text

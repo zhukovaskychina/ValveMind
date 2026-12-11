@@ -88,7 +88,7 @@ def build_geometry(
     half_pipe = pipe_h / 2
     half_cavity = cavity_h / 2
     gap = float(valve.opening_pct) / 100.0 * seat_bore
-    gate_bottom = -half_cavity + gap
+    gate_bottom = -half_pipe + float(valve.opening_pct) / 100.0 * pipe_h
     if gate_bottom >= half_cavity:
         gate_bottom = half_cavity - 1e-6
         assumptions.append("开度对应的闸板缺口超过阀腔高度，按全开处理")

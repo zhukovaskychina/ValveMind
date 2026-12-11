@@ -1,0 +1,96 @@
+{
+  "drawing_data": {
+    "drawing_no": "GV-2026-0182",
+    "title": "闸阀装配图（合成样例）",
+    "revision": "A",
+    "date": "2026-12-10",
+    "scale": "1:2",
+    "sheet": "1/1",
+    "valve": {
+      "type": "gate",
+      "dn": 150,
+      "pn": 16,
+      "standard_system": "GB/T",
+      "face_to_face_mm": 280,
+      "opening_pct": 100,
+      "body_material": "WCB",
+      "trim_material": "13Cr",
+      "end_connection": "RF",
+      "operator": "手轮"
+    },
+    "bom": [
+      {
+        "item": 1,
+        "part_no": "1",
+        "description": "阀体 BODY",
+        "material": "WCB",
+        "qty": 1
+      },
+      {
+        "item": 2,
+        "part_no": "2",
+        "description": "闸板 GATE",
+        "material": "13Cr",
+        "qty": 1
+      },
+      {
+        "item": 3,
+        "part_no": "3",
+        "description": "阀杆 STEM",
+        "material": "2Cr13",
+        "qty": 1
+      },
+      {
+        "item": 4,
+        "part_no": "4",
+        "description": "阀盖 BONNET",
+        "material": "WCB",
+        "qty": 1
+      },
+      {
+        "item": 5,
+        "part_no": "5",
+        "description": "填料压盖 GLAND",
+        "material": "WCB",
+        "qty": 1
+      }
+    ],
+    "dimensions": [
+      {
+        "name": "DN",
+        "nominal_mm": 150
+      },
+      {
+        "name": "PN",
+        "nominal_mm": 16
+      }
+    ],
+    "notes": [
+      "合成样例，仅用于演示，不代表任何厂商图纸。",
+      "装配后按 GB/T 13927 进行壳体压力试验。"
+    ],
+    "heat_treatment": "正火+回火",
+    "ndt_requirement": "RT 20%",
+    "test_pressure_mpa": 2.4,
+    "surface_roughness": "Ra 3.2"
+  },
+  "conditions": {
+    "fluid": "water",
+    "temperature_c": 20,
+    "inlet_type": "velocity",
+    "inlet_velocity_m_s": 2.0,
+    "outlet_pressure_kpa_abs": 101.325,
+    "allowable_dp_kpa": 10,
+    "max_velocity_m_s": 6,
+    "min_pressure_margin_kpa": 5,
+    "upstream_length_d": 5,
+    "downstream_length_d": 10,
+    "mesh_level": "coarse"
+  },
+  "process": {
+    "batch_size": 1,
+    "heat_treatment": "in-house",
+    "ndt_level": "standard",
+    "surface_treatment": "painted"
+  }
+}

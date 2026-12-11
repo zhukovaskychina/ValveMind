@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import shutil
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -59,6 +60,18 @@ def _wall_field(field_type: str, value: str = "0") -> str:
 """
 
 
+def _clear_stale_results(case_dir: Path) -> None:
+    if not case_dir.exists():
+        return
+    for child in case_dir.iterdir():
+        if child.is_dir() and child.name.isdigit():
+            shutil.rmtree(child)
+    for name in ("VTK", "postProcessing"):
+        target = case_dir / name
+        if target.is_dir():
+            shutil.rmtree(target)
+
+
 def write_case(
     geom: GeometrySpec,
     mesh,
@@ -66,6 +79,7 @@ def write_case(
     out_dir: Path,
 ) -> CasePaths:
     case_dir = Path(out_dir)
+    _clear_stale_results(case_dir)
     (case_dir / "0").mkdir(parents=True, exist_ok=True)
     (case_dir / "constant").mkdir(parents=True, exist_ok=True)
     (case_dir / "system").mkdir(parents=True, exist_ok=True)
@@ -82,7 +96,7 @@ boundaryField
 """ + _wall_field("noSlip") + "}\n"
     (case_dir / "0" / "U").write_text(u, encoding="utf-8")
 
-    outlet_pa = conditions.outlet_pressure_kpa_abs * 1000.0
+    outlet_pa = conditions.outlet_pressure_kpa_abs * 1000.0 / 998.2
     p = _foam_header("volScalarField", "p") + f"""
 dimensions      [0 2 -2 0 0 0 0];
 internalField   uniform 0;
@@ -152,23 +166,24 @@ boundaryField
 """ + _wall_field("nutkWallFunction", "0") + "}\n"
     (case_dir / "0" / "nut").write_text(nut, encoding="utf-8")
 
-    physical = _foam_header("dictionary", "physicalProperties") + """
-viscosityModel  Newtonian;
+    transport = _foam_header("dictionary", "transportProperties") + """
+transportModel  Newtonian;
 nu              1e-06;
-rho             998.2;
 """
-    (case_dir / "constant" / "physicalProperties").write_text(physical, encoding="utf-8")
+    (case_dir / "constant" / "transportProperties").write_text(transport, encoding="utf-8")
 
-    turbulence = _foam_header("dictionary", "momentumTransport") + """
+    turbulence = _foam_header("dictionary", "turbulenceProperties") + """
 simulationType  RAS;
 RAS
 {
-    model           kOmegaSST;
+    RASModel        kOmegaSST;
     turbulence      on;
     printCoeffs     on;
 }
 """
-    (case_dir / "constant" / "momentumTransport").write_text(turbulence, encoding="utf-8")
+    (case_dir / "constant" / "turbulenceProperties").write_text(
+        turbulence, encoding="utf-8"
+    )
 
     control = _foam_header("dictionary", "controlDict") + """
 application     simpleFoam;

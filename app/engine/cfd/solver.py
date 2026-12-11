@@ -6,6 +6,8 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
+from app.engine.cfd.foam_env import foam_command
+
 
 @dataclass(frozen=True)
 class SolverInfo:
@@ -29,12 +31,12 @@ def parse_solver_log(path: Path) -> SolverInfo:
 
 
 def run_solver(case_dir: Path, timeout_s: int = 900) -> SolverInfo:
-    case_dir = Path(case_dir)
+    case_dir = Path(case_dir).resolve()
     log_path = case_dir / "log.simpleFoam"
     command = [
         "bash",
         "-lc",
-        f"source /opt/openfoam*/etc/bashrc && exec simpleFoam -case {shlex.quote(str(case_dir))}",
+        foam_command(f"simpleFoam -case {shlex.quote(str(case_dir))}"),
     ]
     try:
         with log_path.open("w", encoding="utf-8") as log:

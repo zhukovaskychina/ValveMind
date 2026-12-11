@@ -1,5 +1,17 @@
 from pathlib import Path
-from app.engine.cfd.plot_standard import plot_standard
+import numpy as np
+
+from app.engine.cfd.plot_standard import _edge_labels, plot_standard
+
+
+def test_edge_labels_sit_at_domain_ends():
+    xs = np.array([500.0, -750.0, 1780.0, 0.0, 1780.0])
+    ys = np.array([10.0, 75.0, -75.0, 0.0, 75.0])
+    (x_in, y_in), (x_out, y_out) = _edge_labels(xs, ys)
+    assert x_in == -750.0
+    assert x_out == 1780.0
+    assert -75.0 <= y_in <= 75.0
+    assert -75.0 <= y_out <= 75.0
 
 
 def test_standard_plots_written(tmp_path: Path):
