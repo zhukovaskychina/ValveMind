@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import re
 from datetime import date
 from pathlib import Path
@@ -250,8 +251,18 @@ class KnowledgeService:
             return None
         return vectors if len(vectors) == len(texts) else None
 
-    def ingest(self, file_name: str, data: bytes, meta: dict) -> dict:
+    def ingest(
+        self, file_name: str, data: bytes, meta: dict, force: bool = False
+    ) -> dict:
         normalized = validate_meta(meta)
+        digest = hashlib.sha256(data).hexdigest()
+        if not force:
+            existing = self.store.find_by_hash(digest)
+            if existing:
+                raise KnowledgeError(
+                    f"duplicate content already ingested as {existing}; pass force to override"
+                )
+        normalized["content_hash"] = digest
         pages = extract_pages(file_name, data)
         chunks = chunk_pages(pages)
         if not chunks:
@@ -305,8 +316,19 @@ class KnowledgeService:
             return lexical
         return _rrf_fuse(lexical, semantic, limit=k)
 
-    def list_docs(self, include_internal: bool = False) -> list[dict]:
-        return self.store.list_docs(include_internal=include_internal)
+    def list_docs(
+        self,
+        include_internal: bool = False,
+        offset: int = 0,
+        limit: int | None = None,
+        query: str | None = None,
+    ) -> list[dict]:
+        return self.store.list_docs(
+            include_internal=include_internal,
+            offset=offset,
+            limit=limit,
+            query=query,
+        )
 
     def get_doc(self, doc_id: str) -> dict | None:
         return self.store.get_doc(doc_id)

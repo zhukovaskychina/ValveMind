@@ -348,11 +348,19 @@ def knowledge_admin_status(
 def list_knowledge_docs(
     request: Request,
     include_internal: bool = False,
+    offset: int = 0,
+    limit: int | None = None,
+    q: str = "",
     x_admin_token: str | None = Header(default=None, alias="X-Admin-Token"),
 ) -> list[dict]:
     if include_internal:
         _require_reader(request, x_admin_token)
-    return knowledge.list_docs(include_internal=include_internal)
+    return knowledge.list_docs(
+        include_internal=include_internal,
+        offset=offset,
+        limit=limit,
+        query=q or None,
+    )
 
 
 @app.get("/api/knowledge/docs/{doc_id}")
@@ -379,6 +387,17 @@ def delete_knowledge_doc(
     if not knowledge.delete_doc(doc_id):
         raise HTTPException(status_code=404, detail="document not found")
     return {"deleted": doc_id}
+
+
+@app.post("/api/knowledge/rebuild")
+def rebuild_knowledge(
+    request: Request,
+    x_admin_token: str | None = Header(default=None, alias="X-Admin-Token"),
+) -> dict:
+    _require_admin_access(request, x_admin_token)
+    docs = knowledge_store.rebuild_index()
+    vectors = knowledge.rebuild_vectors()
+    return {"docs": docs, "vectors": vectors}
 
 
 @app.post("/api/knowledge/search")

@@ -122,6 +122,7 @@ class KnowledgeStore:
                 status TEXT NOT NULL DEFAULT 'current',
                 file_name TEXT,
                 file_path TEXT,
+                content_hash TEXT NOT NULL DEFAULT '',
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL
             );
@@ -148,6 +149,18 @@ class KnowledgeStore:
                 ON knowledge_vectors(doc_id);
             """
         )
+        try:
+            columns = {
+                row["name"]
+                for row in self._conn.execute("PRAGMA table_info(knowledge_docs)")
+            }
+            if "content_hash" not in columns:
+                self._conn.execute(
+                    "ALTER TABLE knowledge_docs ADD COLUMN content_hash TEXT NOT NULL DEFAULT ''"
+                )
+                self._conn.commit()
+        except sqlite3.OperationalError:
+            pass
         enabled = self._create_fts()
         if not enabled:
             return False
@@ -230,8 +243,8 @@ class KnowledgeStore:
                 INSERT INTO knowledge_docs
                 (doc_id, title, standard, version, effective_date, source,
                  sensitivity, language, kind, tags_json, context, status,
-                 file_name, file_path, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'current', ?, ?, ?, ?)
+                 file_name, file_path, content_hash, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'current', ?, ?, ?, ?, ?)
                 ON CONFLICT(doc_id) DO UPDATE SET
                     title = excluded.title,
                     standard = excluded.standard,
@@ -246,6 +259,7 @@ class KnowledgeStore:
                     status = 'current',
                     file_name = excluded.file_name,
                     file_path = excluded.file_path,
+                    content_hash = excluded.content_hash,
                     updated_at = excluded.updated_at
                 """,
                 (
@@ -262,6 +276,7 @@ class KnowledgeStore:
                     meta.get("context", ""),
                     file_name,
                     file_path,
+                    meta.get("content_hash", ""),
                     now,
                     now,
                 ),
@@ -313,8 +328,30 @@ class KnowledgeStore:
                     )
         return self.get_doc(doc_id) or {}
 
-    def list_docs(self, include_internal: bool = False) -> list[dict]:
-        where = "" if include_internal else "WHERE d.sensitivity = 'public'"
+    def list_docs(
+        self,
+        include_internal: bool = False,
+        offset: int = 0,
+        limit: int | None = None,
+        query: str | None = None,
+    ) -> list[dict]:
+        clauses = [] if include_internal else ["d.sensitivity = 'public'"]
+        params: list = []
+        if query:
+            pattern = f"%{query.strip()}%"
+            clauses.append(
+                "(d.title LIKE ? OR d.standard LIKE ? OR d.doc_id LIKE ?"
+                " OR d.tags_json LIKE ? OR EXISTS("
+                "SELECT 1 FROM knowledge_chunks c2"
+                " WHERE c2.doc_id = d.doc_id"
+                " AND (c2.text LIKE ? OR c2.section LIKE ?)))"
+            )
+            params.extend([pattern] * 6)
+        where = ("WHERE " + " AND ".join(clauses)) if clauses else ""
+        paging = ""
+        if limit is not None:
+            paging = " LIMIT ? OFFSET ?"
+            params.extend([max(1, int(limit)), max(0, int(offset))])
         with self._lock:
             rows = self._conn.execute(
                 f"""
@@ -324,9 +361,25 @@ class KnowledgeStore:
                 {where}
                 GROUP BY d.doc_id
                 ORDER BY d.updated_at DESC
-                """
+                {paging}
+                """,
+                params,
             ).fetchall()
             return [self._doc_row(row, with_chunks=False) for row in rows]
+
+    def find_by_hash(self, content_hash: str) -> str | None:
+        if not content_hash:
+            return None
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT doc_id FROM knowledge_docs WHERE content_hash = ? LIMIT 1",
+                (content_hash,),
+            ).fetchone()
+        return row["doc_id"] if row else None
+
+    def rebuild_index(self) -> int:
+        self._rebuild_fts()
+        return self.count_docs()
 
     def get_doc(self, doc_id: str) -> dict | None:
         with self._lock:
@@ -453,7 +506,11 @@ class KnowledgeStore:
 
     def _search_like(self, terms: list[str], filters: dict, k: int, public_only: bool) -> list[dict]:
         clauses, params = self._where(filters, public_only)
-        like_terms = [term for term in terms if len(term) >= 2][:8] or terms[:1]
+        # Short n-grams carry the recall for Chinese LIKE matching; the long
+        # n-grams come first from query_terms and would crowd them out of the cap.
+        like_terms = sorted(
+            (term for term in terms if len(term) >= 2), key=len
+        )[:8] or terms[:1]
         like_parts = []
         for term in like_terms:
             like_parts.append("(c.text LIKE ? OR d.title LIKE ? OR d.standard LIKE ? OR d.tags_json LIKE ?)")
