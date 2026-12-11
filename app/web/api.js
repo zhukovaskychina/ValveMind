@@ -14,6 +14,8 @@ export function createApi(fetchImpl = (...args) => fetch(...args)) {
     return response.json ? response.json() : response;
   }
 
+  const authHeaders = (token) => (token ? { 'X-Admin-Token': token } : {});
+
   return {
     createJob(file, params) {
       const form = new FormData();
@@ -49,6 +51,44 @@ export function createApi(fetchImpl = (...args) => fetch(...args)) {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ request: requestText }),
+      });
+    },
+    knowledgeAdminStatus(token = '') {
+      return request('/api/knowledge/admin/status', {
+        headers: authHeaders(token),
+      });
+    },
+    listKnowledgeDocs(includeInternal = false, token = '') {
+      return request(`/api/knowledge/docs?include_internal=${includeInternal ? 'true' : 'false'}`, {
+        headers: authHeaders(token),
+      });
+    },
+    getKnowledgeDoc(docId, token = '') {
+      return request(`/api/knowledge/docs/${encodeURIComponent(docId)}`, {
+        headers: authHeaders(token),
+      });
+    },
+    searchKnowledge(query, { k = 6, filters = {}, publicOnly = true, token = '' } = {}) {
+      return request('/api/knowledge/search', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...authHeaders(token) },
+        body: JSON.stringify({ query, k, filters, public_only: publicOnly }),
+      });
+    },
+    ingestKnowledge(file, meta, token = '') {
+      const form = new FormData();
+      form.append('file', file);
+      form.append('meta', JSON.stringify(meta));
+      return request('/api/knowledge/ingest', {
+        method: 'POST',
+        headers: authHeaders(token),
+        body: form,
+      });
+    },
+    deleteKnowledgeDoc(docId, token = '') {
+      return request(`/api/knowledge/docs/${encodeURIComponent(docId)}`, {
+        method: 'DELETE',
+        headers: authHeaders(token),
       });
     },
     health() {

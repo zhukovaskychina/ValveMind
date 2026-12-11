@@ -5,6 +5,7 @@
   const API = () => window.VM_API || null;
   const $ = (sel, root = document) => root.querySelector(sel);
   const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+  const ADMIN_TOKEN_KEY = 'vm.adminToken';
 
   const state = {
     jobs: [],
@@ -16,8 +17,24 @@
     search: '',
     theme: 'light',
     dragDepth: 0,
-    toastTimer: null
+    toastTimer: null,
+    evidenceTrigger: null,
+    view: 'chat',
+    kbTab: 'standards',
+    kbKind: 'all',
+    kbQuery: '',
+    kbDocs: [],
+    kbChunks: [],
+    kbSources: {},
+    kbLoading: false,
+    kbRemote: false,
+    kbIncludeInternal: false,
+    kbToken: '',
+    adminRequired: false,
+    adminAuthed: false,
+    adminPending: null
   };
+  state.kbToken = readAdminToken();
 
   const el = {
     sidebar: $('#sidebar'),
@@ -25,12 +42,15 @@
     menuBtn: $('#menuBtn'),
     scrim: $('#scrim'),
     newChatBtn: $('#newChatBtn'),
+    knowledgeBtn: $('#knowledgeBtn'),
+    kbCount: $('#kbCount'),
     jobSearch: $('#jobSearch'),
     jobLists: $('#jobLists'),
     crumbHome: $('#crumbHome'),
     crumbCurrent: $('#crumbCurrent'),
     reportBtn: $('#reportBtn'),
     workspace: $('#workspace'),
+    chatpane: $('#chatpane'),
     chatScroll: $('#chatScroll'),
     thread: $('#thread'),
     emptyState: $('#emptyState'),
@@ -58,6 +78,50 @@
     lightboxImg: $('#lightboxImg'),
     lightboxCap: $('#lightboxCap'),
     lightboxClose: $('#lightboxClose'),
+    evidence: $('#evidenceDrawer'),
+    evidenceBody: $('#evidenceBody'),
+    evidenceFoot: $('#evidenceFoot'),
+    evidenceClose: $('#evidenceClose'),
+    evidenceKicker: $('#evidenceKicker'),
+    evidenceMarkIcon: $('#evidenceMarkIcon'),
+    knowledgePane: $('#knowledgePane'),
+    kbBack: $('#kbBack'),
+    kbIngest: $('#kbIngest'),
+    kbSearch: $('#kbSearch'),
+    kbBody: $('#kbBody'),
+    kbStats: $('#kbStats'),
+    kbStandardCount: $('#kbStandardCount'),
+    kbCaseCount: $('#kbCaseCount'),
+    kbTabStandards: $('#kbTabStandards'),
+    kbTabCases: $('#kbTabCases'),
+    kbMode: $('#kbMode'),
+    kbInternal: $('#kbInternal'),
+    kbIngestDialog: $('#kbIngestDialog'),
+    kbIngestForm: $('#kbIngestForm'),
+    kbFile: $('#kbFile'),
+    kbKind: $('#kbKind'),
+    kbDocId: $('#kbDocId'),
+    kbTitle: $('#kbTitle'),
+    kbStandard: $('#kbStandard'),
+    kbVersion: $('#kbVersion'),
+    kbEffective: $('#kbEffective'),
+    kbSource: $('#kbSource'),
+    kbSensitivity: $('#kbSensitivity'),
+    kbLanguage: $('#kbLanguage'),
+    kbTags: $('#kbTags'),
+    kbFormError: $('#kbFormError'),
+    kbSubmit: $('#kbSubmit'),
+    kbCancel: $('#kbCancel'),
+    kbCancelBtn: $('#kbCancelBtn'),
+    kbAdmin: $('#kbAdmin'),
+    kbAdminLabel: $('#kbAdminLabel'),
+    adminDialog: $('#adminDialog'),
+    adminForm: $('#adminForm'),
+    adminToken: $('#adminToken'),
+    adminError: $('#adminError'),
+    adminSubmit: $('#adminSubmit'),
+    adminClose: $('#adminClose'),
+    adminCancelBtn: $('#adminCancelBtn'),
     toast: $('#toast'),
     live: $('#live'),
     modeInfo: $('#modeInfo'),
@@ -83,6 +147,23 @@
   };
 
   /* ---------------------------------- utils --------------------------------- */
+
+  function readAdminToken() {
+    try {
+      return sessionStorage.getItem(ADMIN_TOKEN_KEY) || '';
+    } catch {
+      return '';
+    }
+  }
+
+  function saveAdminToken(token) {
+    try {
+      if (token) sessionStorage.setItem(ADMIN_TOKEN_KEY, token);
+      else sessionStorage.removeItem(ADMIN_TOKEN_KEY);
+    } catch {
+      // sessionStorage can be unavailable in private or sandboxed contexts
+    }
+  }
 
   function esc(s) {
     return String(s ?? '').replace(/[&<>"']/g, c => ({
@@ -199,6 +280,122 @@
 
   function findMessage(job, msgId) {
     return job?.messages.find(m => m.id === msgId) || null;
+  }
+
+  const PROCESS_SOURCE_MAP = {
+    'rule-r07': { field: 'heat', value: '正火 + 回火，硬度 ≤ 197 HB' },
+    'rule-r09': { field: 'ndt', value: 'RT 20%（对接焊缝）' },
+    'rule-r11': { field: 'ra', value: 'Ra 0.8 μm' }
+  };
+
+  function findKnowledge(id) {
+    return state.kbSources[id] || D.KNOWLEDGE.find(k => k.id === id) || null;
+  }
+
+  function registerKnowledgeHits(hits) {
+    const ids = [];
+    for (const hit of hits || []) {
+      if (!hit || !hit.text) continue;
+      const id = hit.id || `${hit.doc_id}:${hit.chunk_id || hit.clause || ids.length}`;
+      const src = {
+        id,
+        kind: hit.kind || 'standard',
+        docId: hit.kind === 'rule' ? (hit.clause || hit.doc_id) : (hit.standard || hit.doc_id),
+        title: hit.title || hit.doc_id,
+        standard: hit.standard || hit.doc_id,
+        version: hit.version || '',
+        effective: hit.effective_date || '',
+        status: hit.status || 'current',
+        clause: hit.clause || '全文',
+        page: hit.page,
+        sensitivity: hit.sensitivity || 'public',
+        excerpt: hit.text || hit.excerpt || '',
+        context: hit.context || '',
+        tags: hit.tags || [],
+        demo: hit.source === 'demo'
+      };
+      const process = PROCESS_SOURCE_MAP[hit.doc_id];
+      if (process) {
+        src.processField = process.field;
+        src.processValue = process.value;
+      }
+      state.kbSources[id] = src;
+      ids.push(id);
+    }
+    return ids;
+  }
+
+  async function loadKnowledge({ quiet = true } = {}) {
+    const api = API();
+    if (!api) {
+      state.kbRemote = false;
+      renderKnowledge();
+      return;
+    }
+    state.kbLoading = true;
+    renderKnowledge();
+    try {
+      const includeInternal = state.kbIncludeInternal && (!state.adminRequired || Boolean(state.kbToken));
+      const docs = await api.listKnowledgeDocs(includeInternal, state.kbToken);
+      const details = await Promise.all(
+        docs.map(doc => api.getKnowledgeDoc(doc.doc_id, state.kbToken).catch(() => null))
+      );
+      const sources = {};
+      const chunks = [];
+      docs.forEach((doc, index) => {
+        const detail = details[index] || doc;
+        const docChunks = detail.chunks || [];
+        const list = docChunks.length
+          ? docChunks
+          : [{ id: 'doc', clause: '全文', page: null, excerpt: doc.context || '', text: doc.context || '' }];
+        for (const chunk of list) {
+          const id = `${doc.doc_id}:${chunk.id ?? chunk.clause}`;
+          const src = {
+            id,
+            kind: doc.kind || 'standard',
+            docId: doc.kind === 'rule'
+              ? (chunk.clause && chunk.clause !== '全文' ? chunk.clause : doc.standard || doc.doc_id)
+              : (doc.standard || doc.doc_id),
+            title: doc.title,
+            standard: doc.standard,
+            version: doc.version,
+            effective: doc.effective_date,
+            status: doc.status || 'current',
+            clause: chunk.clause || '全文',
+            page: chunk.page,
+            sensitivity: doc.sensitivity,
+            excerpt: chunk.excerpt || chunk.text || '',
+            context: doc.context || '',
+            tags: doc.tags || [],
+            demo: doc.source === 'demo'
+          };
+          const process = PROCESS_SOURCE_MAP[doc.doc_id];
+          if (process) {
+            src.processField = process.field;
+            src.processValue = process.value;
+          }
+          sources[id] = src;
+          chunks.push(src);
+        }
+      });
+      state.kbDocs = docs;
+      state.kbChunks = chunks;
+      state.kbSources = { ...state.kbSources, ...sources };
+      state.kbRemote = true;
+      if (!quiet) toast(`知识库已加载 ${docs.length} 个文档`);
+    } catch (err) {
+      state.kbRemote = false;
+      state.kbDocs = [];
+      state.kbChunks = [];
+      if (!quiet) toast(`知识库接口不可用：${err.message}`);
+    } finally {
+      state.kbLoading = false;
+      renderKnowledge();
+    }
+  }
+
+  function findCase(id) {
+    return D.CASES.find(c => c.id === id) || null;
   }
 
   function anyRunningRun() {
@@ -595,6 +792,54 @@
     }
   }
 
+  function cite(id) {
+    const src = findKnowledge(id);
+    if (!src) return '';
+    const label = src.kind === 'rule'
+      ? src.docId
+      : `${src.docId.replace(/-\d{4}$/, '')} §${src.clause}`;
+    const cls = src.kind === 'rule' ? 'cite cite--rule' : 'cite';
+    const aria = src.kind === 'rule' ? src.standard : `${src.standard} §${src.clause}`;
+    return `<button type="button" class="${cls}" data-cite="${esc(id)}" aria-label="查看依据：${esc(aria)}">${esc(label)}</button>`;
+  }
+
+  function sourceBar(ids) {
+    const chips = ids.map(cite).join('');
+    if (!chips) return '';
+    return `<div class="sourcebar"><span>依据</span>${chips}<span class="sourcebar__hint">点击查看条款与版本</span></div>`;
+  }
+
+  function caseCardHTML(c) {
+    return `<article class="casecard ${c.feasible ? 'is-ok' : 'is-bad'}">
+      <div class="casecard__top">
+        <span class="srchip srchip--violet">历史案例</span>
+        <span class="casecard__sim">相似度 ${Math.round(c.similarity * 100)}%</span>
+      </div>
+      <h3>${esc(c.title)}</h3>
+      <div class="casecard__meta">${esc(c.material)} · ${num(c.conditions.flow, 0)} m³/h · 出口 ${num(c.conditions.outletPressure, 2)} MPa · 开度 ${num(c.conditions.opening, 0)}%</div>
+      <div class="casecard__metrics">
+        <span class="casecard__metric"><span>ΔP</span><b>${num(c.metrics.deltaP, 1)}</b><small>kPa</small></span>
+        <span class="casecard__metric"><span>vmax</span><b>${num(c.metrics.vmax, 2)}</b><small>m/s</small></span>
+        <span class="casecard__metric"><span>Kv</span><b>${num(c.metrics.kv, 0)}</b><small>m³/h</small></span>
+        <span class="casecard__metric"><span>σ</span><b>${num(c.metrics.sigma, 1)}</b></span>
+      </div>
+      <div class="casecard__summary"><span class="chip ${c.feasible ? 'chip--good' : 'chip--bad'}">${esc(c.verdict)}</span>${esc(c.summary)}</div>
+      <div class="casecard__foot">
+        <span class="casecard__id">${esc(c.caseId)} · ${esc(c.date)}</span>
+        <span class="casecard__actions">
+          <button type="button" class="quick" data-act="case-open" data-case="${esc(c.id)}">查看案例</button>
+          <button type="button" class="quick" data-act="case-prefill" data-case="${esc(c.id)}">用此工况预填</button>
+        </span>
+      </div>
+      <p class="casecard__note">${esc(c.note)}</p>
+    </article>`;
+  }
+
+  function caseBlockHTML(block) {
+    const cards = (block.ids || []).map(findCase).filter(Boolean).map(caseCardHTML).join('');
+    return cards ? `<div class="casegrid">${cards}</div>` : '';
+  }
+
   function messageHTML(msg, job) {
     if (msg.role === 'user') {
       const att = msg.attachment ? `<div class="msgfile">${svg('file')}<div class="msgfile__body"><strong>${esc(msg.attachment.name)}</strong><span>${msg.attachment.kind === 'sample' ? '示例图纸' : 'PDF'} · ${msg.attachment.pages || 1} 页</span></div></div>` : '';
@@ -619,6 +864,7 @@
       case 'result': return resultBlockHTML(job, block.runId);
       case 'approval': return approvalBlockHTML(block, msg);
       case 'table': return tableBlockHTML(block);
+      case 'cases': return caseBlockHTML(block);
       case 'checklist': return checklistBlockHTML(block);
       case 'note': return `<div class="blockcard"><div class="blockbody"><div class="resnote">${svg('info')}<span>${block.text}</span></div></div></div>`;
       default: return '';
@@ -630,6 +876,7 @@
     return `<div class="quickrow">${items.map(item => {
       const cls = `quick${item.primary ? ' quick--primary' : ''}`;
       const icon = item.icon ? svg(item.icon) : '';
+      if (item.cite) return `<button type="button" class="${cls}" data-cite="${esc(item.cite)}">${icon}${esc(item.label)}</button>`;
       if (item.q) return `<button type="button" class="${cls}" data-q="${esc(item.q)}">${icon}${esc(item.label)}</button>`;
       const opening = item.opening != null ? ` data-opening="${item.opening}"` : '';
       const msgId = item.msgId ? ` data-msg="${item.msgId}"` : '';
@@ -1015,6 +1262,8 @@
         { label: '材料与明细', q: '材料是什么？' },
         ...(wantsCfd ? [] : [{ label: '算一下水力性能', q: '算一下水力性能。' }]),
         { label: '生成工艺路线', q: '生成工艺路线。' },
+        { label: '规范依据', q: '热处理和 NDT 的规范依据是什么？' },
+        { label: '相似案例', q: '有没有类似的 DN150 案例？' },
         { label: '打开图纸', act: 'open-drawing', icon: 'doc' }
       ])
     ];
@@ -1516,7 +1765,7 @@
 
   function answerMaterials(job) {
     const ex = job.report.extraction;
-    addAssistant(job, `材料主要来自明细栏和技术要求：`, [
+    addAssistant(job, `材料主要来自明细栏和技术要求；阀体 WCB / 密封面 13Cr 的匹配依据见 ${cite('kb-12234-4-2')}。`, [
       {
         type: 'table',
         title: '材料与明细',
@@ -1553,7 +1802,8 @@
 
   function answerStandards(job) {
     const ex = job.report.extraction;
-    addAssistant(job, `图纸引用了 <strong>${ex.valve.standards.join('</strong> 和 <strong>')}</strong>：前者对应阀门结构，后者对应压力试验。法兰为 <strong>${esc(ex.valve.flange)}</strong>（DN150 / PN16）；结构长度 L280 与我按 GB/T 12221 的短系列校核一致。<br>图纸本身没有注设计温度和介质。`, quickBlock([
+    const [s1, s2] = ex.valve.standards;
+    addAssistant(job, `图纸引用了 <strong>${esc(s1)}</strong>${cite('kb-12234-5-3')} 和 <strong>${esc(s2)}</strong>${cite('kb-13927-6-1')}：前者对应阀门结构，后者对应压力试验。法兰为 <strong>${esc(ex.valve.flange)}</strong>（DN150 / PN16）；结构长度 L280 与我按 GB/T 12221 的短系列校核一致。<br>图纸本身没有注设计温度和介质。`, quickBlock([
       { label: '看压力等级', q: '压力等级是多少？' },
       { label: '看试验要求', q: '压力试验怎么做？' },
       { label: '打开校验', act: 'open-checks' }
@@ -1591,6 +1841,13 @@
     renderChat();
   }
 
+  function missingCite(r) {
+    if (r.missingKey === 'heat') return cite('rule-r07');
+    if (r.missingKey === 'ndt') return cite('rule-r09');
+    if (r.missingKey === 'ra') return cite('rule-r11');
+    return '';
+  }
+
   function answerProcess(job) {
     const { rows, review, missing } = processSummaryHTML(job);
     const flow = rows.map(r => `<span>${esc(r.name)}</span>`).join('');
@@ -1602,12 +1859,167 @@
       renderChat();
       return;
     }
-    addAssistant(job, `我按图纸、规则库和标准生成了 <strong>${rows.length} 道工序</strong>，其中 ${missing.length} 项信息缺失：<ul>${missing.map(r => `<li><strong>${esc(r.missingLabel)}</strong> — ${esc(r.param)}</li>`).join('')}</ul>确认后才会冻结路线。`, [
+    addAssistant(job, `我按图纸、规则库和标准生成了 <strong>${rows.length} 道工序</strong>，其中 ${missing.length} 项信息缺失：<ul>${missing.map(r => `<li><strong>${esc(r.missingLabel)}</strong> — ${esc(r.param)} ${missingCite(r)}</li>`).join('')}</ul>确认后才会冻结路线。`, [
       { type: 'note', text: `<div class="processflow">${flow}</div>` },
       quickBlock([
         { label: '确认工艺', act: 'confirm-process', primary: true, icon: 'check' },
-        { label: '打开工艺路线', act: 'open-process' },
-        { label: '能直接制造吗？', q: '这个结果能直接用于制造吗？' }
+        { label: '看规范依据', q: '热处理和 NDT 的规范依据是什么？' },
+        { label: '找相似案例', q: '有没有类似的 DN150 案例？' }
+      ])
+    ]);
+    renderChat();
+  }
+
+  function knowledgeTopic(text) {
+    if (/热处理|正火|回火|硬度/.test(text) && /ndt|无损|探伤|rt\b/i.test(text)) {
+      return {
+        ids: ['rule-r07', 'rule-r09', 'kb-12234-4-2'],
+        lead: '热处理和 NDT 分别看演示工艺规则 <strong>R-07</strong> 与 <strong>R-09</strong>',
+        body: '热处理：WCB 粗加工后正火 + 回火，硬度 ≤ 197 HB；NDT：对接焊缝按合同比例做 RT，无合同要求时演示默认 20%。标准侧只要求材料、密封面与介质和压力等级相适应。',
+        current: '当前工艺路线把热处理制度、NDT 抽检比例都列为缺失项，确认时会写入 process.review。'
+      };
+    }
+    if (/热处理|正火|回火|硬度/.test(text)) {
+      return {
+        ids: ['rule-r07', 'kb-12234-4-2'],
+        lead: '热处理主要看演示工艺规则 <strong>R-07</strong>',
+        body: 'WCB 阀体在粗加工后安排正火 + 回火，硬度 ≤ 197 HB。标准侧只要求材料与介质、温度、压力等级相适应，没有直接给出这张图的硬度值。',
+        current: '当前工艺路线第 30 步仍把“热处理制度”列为缺失项，确认时会写入 process.review。'
+      };
+    }
+    if (/ndt|无损|探伤|rt\b/i.test(text)) {
+      return {
+        ids: ['rule-r09'],
+        lead: 'NDT 比例主要看演示工艺规则 <strong>R-09</strong>',
+        body: '对接焊缝按合同比例做 RT；没有合同要求时，演示默认 20% 抽检，发现超标缺陷时加倍复检。标准本身不会替你定这张图的抽检比例。',
+        current: '当前路线第 60 步仍缺“NDT 抽检比例”，需要工艺工程师确认。'
+      };
+    }
+    if (/材料|材质|wcb|13cr|2cr13/i.test(text)) {
+      return {
+        ids: ['kb-12234-4-2'],
+        lead: '材料主要由 <strong>GB/T 12234</strong> 和图纸明细决定',
+        body: 'WCB 阀体适用于常规水/蒸汽工况，13Cr 密封面堆焊与介质相容性需要按实际介质复核。',
+        current: '图纸为 WCB + 13Cr，规则 M-01 判定与 PN16 / DN150 匹配。'
+      };
+    }
+    if (/粗糙度|ra\b|研磨|密封面/i.test(text)) {
+      return {
+        ids: ['rule-r11', 'kb-12234-6-2'],
+        lead: '密封面粗糙度主要看演示工艺规则 <strong>R-11</strong>',
+        body: '密封面最终 Ra 0.4–0.8 μm，着色检查覆盖不少于 80%；标准侧要求密封面平整、无裂纹和气孔，并与介质相容。',
+        current: '当前路线第 50 步仍缺“密封面粗糙度”，默认建议 Ra 0.8 μm。'
+      };
+    }
+    if (/压力试验|试压|壳体|密封试验/.test(text)) {
+      return {
+        ids: ['kb-13927-6-1'],
+        lead: '压力试验按 <strong>GB/T 13927</strong> 的要求',
+        body: '壳体强度试验 1.5×PN，密封试验 1.1×PN，保压不少于 5 min。',
+        current: '工艺路线第 80 步已经引用这条依据；数值仍需按合同和实际规范版本核对。'
+      };
+    }
+    if (/结构长度|l280|面到面|法兰尺寸/i.test(text)) {
+      return {
+        ids: ['kb-12234-5-3'],
+        lead: '结构长度主要看 <strong>GB/T 12234</strong> 和图纸标注',
+        body: 'DN150 闸阀按短系列选用，结构长度应与法兰型式和压力等级匹配。',
+        current: '这张图标注 L280，规则 D-02 校核通过；当前分析没有把 L280 直接带入 CFD 几何。'
+      };
+    }
+    if (/铭牌|标识|标志/.test(text)) {
+      return {
+        ids: ['kb-12220-7-1'],
+        lead: '铭牌与标识按 <strong>GB/T 12220</strong>',
+        body: '铭牌应标注公称尺寸、公称压力、材料、流向和制造厂信息。',
+        current: '工艺路线第 100 步已经引用这条依据。'
+      };
+    }
+    return {
+      ids: ['kb-12234-4-2', 'rule-r07'],
+      lead: '我先按这张图出现的标准与工艺规则查找',
+      body: '这张图涉及 GB/T 12234 的材料与结构、R-07 的热处理，以及 R-09 / R-11 的 NDT 与粗糙度。',
+      current: '你可以直接问某个条款，或点下面的依据查看版本和适用范围。'
+    };
+  }
+
+  async function answerKnowledge(job, text) {
+    const api = API();
+    if (!api) {
+      fallbackKnowledgeAnswer(job, text);
+      return;
+    }
+    const pending = addAssistant(job, '', [{ type: 'typing', text: '正在检索知识库…' }]);
+    renderChat();
+    try {
+      const { hits } = await api.searchKnowledge(text, { k: 6, publicOnly: true });
+      if (!job.messages.includes(pending)) return;
+      job.messages = job.messages.filter(m => m !== pending);
+      if (!hits || !hits.length) {
+        addAssistant(job, `知识库未收录与“${esc(text.trim())}”直接匹配的条款。我不会补写条款号或标准原文。可以换一个关键词，或先把授权规范入库再检索。`, [
+          quickBlock([
+            { label: '打开知识库', act: 'open-knowledge', primary: true, icon: 'doc' },
+            { label: '看相似案例', q: '有没有类似的 DN150 案例？' }
+          ])
+        ]);
+        renderChat();
+        return;
+      }
+      const ids = registerKnowledgeHits(hits);
+      const rows = hits.map(hit => {
+        const id = hit.id || `${hit.doc_id}:${hit.chunk_id}`;
+        const label = hit.kind === 'rule' ? hit.doc_id : `${hit.standard} §${hit.clause}`;
+        return `<button type="button" class="kbhit" data-cite="${esc(id)}">
+          <span class="kbhit__label">${esc(label)}</span>
+          <span class="kbhit__meta">${esc(hit.title)} · ${esc(hit.version)} · 生效 ${esc(hit.effective_date)}</span>
+          <span class="kbhit__text">${esc(hit.excerpt || hit.text || '')}</span>
+        </button>`;
+      }).join('');
+      addAssistant(job, `我在知识库里检索到 ${hits.length} 条相关条款，按相关度排序。${sourceBar(ids)}<div class="kbhits">${rows}</div>`, [
+        { type: 'note', text: '检索结果只做解释和引用，不改变工艺路线或 CFD 判定；条款是否适用于当前图纸仍由工艺工程师确认。' },
+        quickBlock([
+          { label: '确认工艺', act: 'confirm-process', primary: true, icon: 'check' },
+          { label: '找相似案例', q: '有没有类似的 DN150 案例？' },
+          { label: '打开知识库', act: 'open-knowledge' }
+        ])
+      ]);
+      renderChat();
+    } catch (err) {
+      if (!job.messages.includes(pending)) return;
+      job.messages = job.messages.filter(m => m !== pending);
+      fallbackKnowledgeAnswer(job, text, err.message);
+    }
+  }
+
+  function fallbackKnowledgeAnswer(job, text, reason = '') {
+    const topic = knowledgeTopic(text);
+    const prefix = reason ? `知识库接口暂时不可用（${esc(reason)}），先按演示条目回答。<br>` : '';
+    addAssistant(job, `${prefix}${topic.lead}：${topic.body}<br>${topic.current}${sourceBar(topic.ids)}`, [
+      { type: 'note', text: '演示知识条目：不是标准原文，不展示全文；依据只做解释和引用，不改变工艺路线或 CFD 判定。' },
+      quickBlock([
+        { label: '确认工艺', act: 'confirm-process', primary: true, icon: 'check' },
+        { label: '找相似案例', q: '有没有类似的 DN150 案例？' },
+        { label: '打开工艺路线', act: 'open-process' }
+      ])
+    ]);
+    renderChat();
+  }
+
+  function answerCases(job, text) {
+    const wants50 = /50|半开/.test(text);
+    const wants100 = /全开|100/.test(text);
+    let list = D.CASES;
+    if (wants50) list = list.filter(c => c.conditions.opening === 50);
+    else if (wants100) list = list.filter(c => c.conditions.opening === 100);
+    if (!list.length) list = D.CASES;
+    const ordered = list.slice().sort((a, b) => b.similarity - a.similarity);
+    addAssistant(job, `我找到 ${ordered.length} 个结构化的历史案例（合成数据），按相似度排序。它们只提供工况和结果作参考，不会改写当前图纸的结论。`, [
+      { type: 'cases', ids: ordered.map(c => c.id) },
+      { type: 'note', text: '案例数值来自历史运行；用“用此工况预填”只会填入工况，仍需重新运行当前计算。' },
+      quickBlock([
+        { label: '按当前图纸重算', act: 'rerun-form', primary: true, icon: 'refresh' },
+        { label: '看规范依据', q: '热处理和 NDT 的规范依据是什么？' },
+        { label: '打开 CFD', act: 'open-cfd' }
       ])
     ]);
     renderChat();
@@ -1638,7 +2050,7 @@
   }
 
   function answerTest(job) {
-    addAssistant(job, `技术要求 #3 要求按 <strong>GB/T 13927</strong> 做壳体强度与密封试验。工艺建议排的是：壳体 <strong>1.5×PN</strong>、密封 <strong>1.1×PN</strong>、保压 5 min。`, quickBlock([
+    addAssistant(job, `技术要求 #3 要求按 <strong>GB/T 13927</strong>${cite('kb-13927-6-1')} 做壳体强度与密封试验。工艺建议排的是：壳体 <strong>1.5×PN</strong>、密封 <strong>1.1×PN</strong>、保压 5 min。`, quickBlock([
       { label: '打开工艺路线', act: 'open-process' },
       { label: '能直接制造吗？', q: '这个结果能直接用于制造吗？' }
     ]));
@@ -1804,6 +2216,15 @@
       } else {
         startRerun(job, { ...(job.params || {}), ...parsed.params });
       }
+      return;
+    }
+
+    if (/(案例|上次|以前|类似|历史|做过|同类|经验)/.test(t)) {
+      answerCases(job, t);
+      return;
+    }
+    if (/(条款|依据|规范|标准.*(要求|规定|怎么|多少|为什么|依据)|GB\/?T?\s*\d|JB\/?T?|API\s*\d|ASME|ISO\s*\d|热处理.*(要求|规定|依据)|NDT.*(要求|比例|依据)|粗糙度.*(要求|依据)|试验压力.*(标准|规定)|压力试验.*(标准|规定|依据))/i.test(t)) {
+      answerKnowledge(job, t);
       return;
     }
 
@@ -2346,13 +2767,336 @@
 
   function refreshReportBtn() {
     const job = activeJob();
-    el.reportBtn.hidden = !(job?.report) || state.artifactOpen;
+    el.reportBtn.hidden = state.view === 'knowledge' || !(job?.report) || state.artifactOpen;
   }
 
   function refreshTopbar() {
+    const knowledge = state.view === 'knowledge';
     const job = activeJob();
-    el.crumbCurrent.textContent = job ? job.title : '新对话';
+    el.crumbCurrent.textContent = knowledge ? '知识库' : job ? job.title : '新对话';
+    el.knowledgeBtn.classList.toggle('is-active', knowledge);
+    if (knowledge) el.knowledgeBtn.setAttribute('aria-current', 'page');
+    else el.knowledgeBtn.removeAttribute('aria-current');
     refreshReportBtn();
+  }
+
+  /* ------------------------------- knowledge -------------------------------- */
+
+  function showChatView() {
+    if (state.view !== 'knowledge') return;
+    state.view = 'chat';
+    el.knowledgePane.hidden = true;
+    el.chatpane.hidden = false;
+    refreshTopbar();
+  }
+
+  function openKnowledge() {
+    state.view = 'knowledge';
+    if (state.artifactOpen) closeArtifact({ restoreFocus: false });
+    el.chatpane.hidden = true;
+    el.artifact.hidden = true;
+    el.workspace.classList.remove('has-artifact');
+    el.knowledgePane.hidden = false;
+    renderKnowledge();
+    refreshAdminStatus();
+    loadKnowledge({ quiet: true });
+    refreshTopbar();
+    closeSidebar();
+    requestAnimationFrame(() => {
+      if (window.innerWidth > 900) el.kbSearch.focus({ preventScroll: true });
+      else el.kbBack.focus({ preventScroll: true });
+    });
+  }
+
+  function closeKnowledge() {
+    state.view = 'chat';
+    el.knowledgePane.hidden = true;
+    el.chatpane.hidden = false;
+    renderChat();
+    refreshTopbar();
+    refreshComposer();
+    focusComposer();
+  }
+
+  function kbMatchesDoc(k, q, kind) {
+    if (kind === 'case') return false;
+    if (kind === 'standard' && k.kind !== 'standard') return false;
+    if (kind === 'rule' && k.kind !== 'rule') return false;
+    if (!q) return true;
+    return [k.docId, k.title, k.standard, k.clause, k.version, ...(k.tags || [])].join(' ').toLowerCase().includes(q);
+  }
+
+  function kbMatchesCase(c, q, kind) {
+    if (kind === 'standard' || kind === 'rule') return false;
+    if (!q) return true;
+    return [c.caseId, c.title, c.material, c.valve, c.verdict].join(' ').toLowerCase().includes(q);
+  }
+
+  function kbEmptyHTML(text, other = null) {
+    const link = other ? `<button type="button" class="linkbtn" data-kbtab="${other.tab}">查看 ${other.count} 条${esc(other.label)}</button>` : '';
+    return `<div class="kbempty">${svg('search')}<strong>当前分类没有匹配</strong><p>${esc(text)}</p>${link}</div>`;
+  }
+
+  function kbDocsHTML(docs, other = null) {
+    if (!docs.length) return kbEmptyHTML('换个关键词，或把类型切回“全部”。', other);
+    return `<div class="kbtablewrap"><table class="kbtable">
+      <thead><tr><th>文档 / 条款</th><th>类型</th><th>版本</th><th>生效</th><th>范围</th><th>状态</th><th><span class="sr-only">操作</span></th></tr></thead>
+      <tbody>${docs.map(k => {
+        const kindLabel = k.kind === 'rule' ? '工艺规则' : '规范';
+        const kindClass = k.kind === 'rule' ? 'srchip--violet' : 'srchip--info';
+        const clause = k.kind === 'rule' ? k.docId : `§${k.clause}`;
+        return `<tr>
+          <td><span class="kbdoc"><strong>${esc(k.docId)}</strong><small>${esc(k.title)}</small></span></td>
+          <td><span class="srchip ${kindClass}">${kindLabel}</span><span class="kbclause">${esc(clause)}</span></td>
+          <td>${esc(k.version)}</td>
+          <td>${esc(k.effective)}</td>
+          <td>${k.sensitivity === 'internal' ? '内部' : '公开'}</td>
+          <td><span class="chip ${k.status === 'current' ? 'chip--good' : 'chip--warn'}">${k.status === 'current' ? '现行' : '已替代'}</span></td>
+          <td><button type="button" class="linkbtn" data-cite="${esc(k.id)}">查看依据</button></td>
+        </tr>`;
+      }).join('')}</tbody>
+    </table></div>`;
+  }
+
+  function kbCasesHTML(cases, other = null) {
+    if (!cases.length) return kbEmptyHTML('换个关键词，或把类型切回“全部”。', other);
+    return `<div class="kbtablewrap"><table class="kbtable kbcase-table">
+      <thead><tr><th>案例</th><th>历史工况</th><th>结果</th><th>复核</th><th>日期</th><th><span class="sr-only">操作</span></th></tr></thead>
+      <tbody>${cases.map(c => `<tr>
+        <td><span class="kbdoc"><strong>${esc(c.caseId)}</strong><small>${esc(c.title)}</small></span><span class="kbmeta">${esc(c.material)} · 相似度 ${Math.round(c.similarity * 100)}%</span></td>
+        <td>${num(c.conditions.flow, 0)} m³/h · ${num(c.conditions.outletPressure, 2)} MPa · 开度 ${num(c.conditions.opening, 0)}%</td>
+        <td><span class="chip ${c.feasible ? 'chip--good' : 'chip--bad'}">${esc(c.verdict)}</span></td>
+        <td>${c.review === 'confirmed' ? '已确认' : '待确认'}</td>
+        <td>${esc(c.date)}</td>
+        <td><span class="kbrowactions"><button type="button" class="linkbtn" data-act="case-open" data-case="${esc(c.id)}">查看</button><button type="button" class="linkbtn" data-act="case-prefill" data-case="${esc(c.id)}">预填</button></span></td>
+      </tr>`).join('')}</tbody>
+    </table></div>`;
+  }
+
+  function renderKnowledge() {
+    const q = state.kbQuery.trim().toLowerCase();
+    const kind = state.kbKind;
+    const source = state.kbRemote ? state.kbChunks : D.KNOWLEDGE;
+    const docs = source.filter(k => kbMatchesDoc(k, q, kind));
+    const cases = D.CASES.filter(c => kbMatchesCase(c, q, kind));
+    const standards = source.filter(k => k.kind === 'standard');
+    const rules = source.filter(k => k.kind === 'rule');
+    const modeLabel = state.kbLoading ? '加载中…' : state.kbRemote ? '接口数据' : '本地演示';
+    el.kbMode.textContent = modeLabel;
+    el.kbStats.innerHTML = `
+      <div class="kbstat"><span>知识条目</span><strong>${state.kbLoading ? '—' : source.length}</strong><small>规范 ${standards.length} · 规则 ${rules.length}</small></div>
+      <div class="kbstat"><span>案例记忆</span><strong>${D.CASES.length}</strong><small>合成 · 已复核</small></div>
+      <div class="kbstat"><span>现行版本</span><strong>${source.filter(k => k.status === 'current').length}</strong><small>${state.kbRemote ? '来自 /api/knowledge' : '全部为演示条目'}</small></div>
+      <div class="kbstat"><span>检索方式</span><strong>条款检索</strong><small>${state.kbRemote ? 'FTS5 · 元数据过滤' : '演示匹配'}</small></div>`;
+    el.kbStandardCount.textContent = state.kbLoading ? '—' : String(source.length);
+    el.kbCaseCount.textContent = String(D.CASES.length);
+    el.kbCount.textContent = state.kbLoading ? '加载中' : `${source.length} 条`;
+    $$('.kbseg__btn', el.knowledgePane).forEach(btn => {
+      btn.classList.toggle('is-active', btn.dataset.kbkind === state.kbKind);
+    });
+    const isCases = state.kbTab === 'cases';
+    el.kbTabStandards.classList.toggle('is-active', !isCases);
+    el.kbTabCases.classList.toggle('is-active', isCases);
+    el.kbTabStandards.setAttribute('aria-selected', String(!isCases));
+    el.kbTabCases.setAttribute('aria-selected', String(isCases));
+    el.kbBody.setAttribute('aria-labelledby', isCases ? 'kbTabCases' : 'kbTabStandards');
+    if (state.kbLoading && !source.length) {
+      el.kbBody.innerHTML = `<div class="kbempty">${svg('search')}<strong>正在读取知识库…</strong><p>从 /api/knowledge/docs 加载文档与条款。</p></div>`;
+      return;
+    }
+    el.kbBody.innerHTML = isCases
+      ? kbCasesHTML(cases, docs.length ? { tab: 'standards', count: docs.length, label: '规范匹配' } : null)
+      : kbDocsHTML(docs, cases.length ? { tab: 'cases', count: cases.length, label: '案例匹配' } : null);
+  }
+
+  function setKbTab(tab) {
+    state.kbTab = tab;
+    if (tab === 'cases' && (state.kbKind === 'standard' || state.kbKind === 'rule')) state.kbKind = 'all';
+    if (tab === 'standards' && state.kbKind === 'case') state.kbKind = 'all';
+    renderKnowledge();
+  }
+
+  function updateAdminUI() {
+    if (!el.kbAdmin) return;
+    el.kbAdmin.hidden = !state.adminRequired;
+    if (!state.adminRequired) return;
+    el.kbAdmin.classList.toggle('is-authed', state.adminAuthed);
+    el.kbAdminLabel.textContent = state.adminAuthed ? '管理员 · 退出' : '管理员登录';
+    el.kbAdmin.setAttribute('aria-pressed', String(state.adminAuthed));
+  }
+
+  async function refreshAdminStatus() {
+    const api = API();
+    if (!api) {
+      state.adminRequired = false;
+      state.adminAuthed = true;
+      updateAdminUI();
+      return;
+    }
+    try {
+      const status = await api.knowledgeAdminStatus(state.kbToken);
+      state.adminRequired = Boolean(status.required);
+      state.adminAuthed = Boolean(status.authenticated);
+      if (!state.adminAuthed) {
+        state.kbToken = '';
+        saveAdminToken('');
+      }
+    } catch {
+      state.adminRequired = false;
+      state.adminAuthed = true;
+    }
+    updateAdminUI();
+  }
+
+  function openAdminLogin(pending = null) {
+    if (!state.adminRequired) {
+      toast('服务端未配置 VALVEMIND_ADMIN_TOKEN，当前为公开模式');
+      return;
+    }
+    state.adminPending = pending;
+    el.adminError.textContent = '';
+    el.adminToken.value = '';
+    if (typeof el.adminDialog.showModal === 'function') {
+      if (!el.adminDialog.open) el.adminDialog.showModal();
+    } else {
+      el.adminDialog.setAttribute('open', '');
+    }
+    requestAnimationFrame(() => el.adminToken.focus({ preventScroll: true }));
+  }
+
+  function closeAdminLogin() {
+    if (el.adminDialog.open) el.adminDialog.close();
+    else el.adminDialog.removeAttribute('open');
+  }
+
+  async function submitAdminLogin(e) {
+    e.preventDefault();
+    const api = API();
+    if (!api) {
+      el.adminError.textContent = '接口不可用：请通过 uvicorn 启动服务后再登录。';
+      return;
+    }
+    const token = el.adminToken.value.trim();
+    if (!token) {
+      el.adminError.textContent = '请输入管理令牌。';
+      return;
+    }
+    el.adminError.textContent = '';
+    el.adminSubmit.disabled = true;
+    el.adminSubmit.textContent = '验证中…';
+    try {
+      const status = await api.knowledgeAdminStatus(token);
+      if (!status.authenticated) {
+        el.adminError.textContent = '令牌不正确，请重新输入。';
+        return;
+      }
+      state.kbToken = token;
+      saveAdminToken(token);
+      state.adminRequired = Boolean(status.required);
+      state.adminAuthed = true;
+      const pending = state.adminPending;
+      state.adminPending = null;
+      updateAdminUI();
+      closeAdminLogin();
+      toast('已进入管理员模式');
+      if (pending === 'internal') {
+        state.kbIncludeInternal = true;
+        el.kbInternal.checked = true;
+      }
+      await loadKnowledge({ quiet: true });
+      if (pending === 'ingest') openKbIngest();
+    } catch (err) {
+      el.adminError.textContent = err.message;
+    } finally {
+      el.adminSubmit.disabled = false;
+      el.adminSubmit.textContent = '登录';
+    }
+  }
+
+  function logoutAdmin() {
+    state.kbToken = '';
+    saveAdminToken('');
+    state.adminAuthed = !state.adminRequired;
+    state.adminPending = null;
+    state.kbIncludeInternal = false;
+    el.kbInternal.checked = false;
+    updateAdminUI();
+    loadKnowledge({ quiet: true });
+    toast('已退出管理员模式');
+  }
+
+  function requestKbIngest() {
+    if (state.adminRequired && !state.adminAuthed) {
+      openAdminLogin('ingest');
+      return;
+    }
+    openKbIngest();
+  }
+
+  function openKbIngest() {
+    el.kbFormError.textContent = '';
+    if (!el.kbEffective.value) el.kbEffective.value = new Date().toISOString().slice(0, 10);
+    if (typeof el.kbIngestDialog.showModal === 'function') {
+      if (!el.kbIngestDialog.open) el.kbIngestDialog.showModal();
+    } else {
+      el.kbIngestDialog.setAttribute('open', '');
+    }
+    requestAnimationFrame(() => el.kbFile.focus({ preventScroll: true }));
+  }
+
+  function closeKbIngest() {
+    if (el.kbIngestDialog.open) el.kbIngestDialog.close();
+    else el.kbIngestDialog.removeAttribute('open');
+  }
+
+  async function submitKbIngest(e) {
+    e.preventDefault();
+    const api = API();
+    if (!api) {
+      el.kbFormError.textContent = '接口不可用：请通过 uvicorn 启动服务后再入库。';
+      return;
+    }
+    const file = el.kbFile.files?.[0];
+    if (!file) {
+      el.kbFormError.textContent = '请先选择 PDF / TXT / MD 文件。';
+      return;
+    }
+    const meta = {
+      doc_id: el.kbDocId.value.trim(),
+      title: el.kbTitle.value.trim(),
+      standard: el.kbStandard.value.trim(),
+      version: el.kbVersion.value.trim(),
+      effective_date: el.kbEffective.value,
+      source: el.kbSource.value.trim(),
+      sensitivity: el.kbSensitivity.value,
+      language: el.kbLanguage.value,
+      kind: el.kbKind.value,
+      tags: el.kbTags.value.trim()
+    };
+    el.kbFormError.textContent = '';
+    el.kbSubmit.disabled = true;
+    el.kbSubmit.textContent = '入库中…';
+    try {
+      const result = await api.ingestKnowledge(file, meta, state.kbToken);
+      el.kbIngestForm.reset();
+      closeKbIngest();
+      const chunks = result?.doc?.chunk_count ?? result?.doc?.chunks?.length ?? 0;
+      toast(`已入库 ${meta.doc_id} · ${chunks} 个条款`);
+      state.kbTab = 'standards';
+      state.kbKind = 'all';
+      await loadKnowledge({ quiet: true });
+    } catch (err) {
+      if (/admin token/i.test(err.message)) {
+        closeKbIngest();
+        openAdminLogin('ingest');
+        toast('请先以管理员身份登录');
+      } else {
+        el.kbFormError.textContent = err.message;
+      }
+    } finally {
+      el.kbSubmit.disabled = false;
+      el.kbSubmit.textContent = '入库';
+    }
   }
 
   function openLightbox(src, caption) {
@@ -2362,6 +3106,115 @@
     if (typeof el.lightbox.showModal === 'function') el.lightbox.showModal();
     else el.lightbox.setAttribute('open', '');
     el.lightboxClose.focus();
+  }
+
+  /* ------------------------------- evidence -------------------------------- */
+
+  function sourceEvidenceHTML(src) {
+    const kindLabel = src.kind === 'rule' ? '工艺规则' : '规范依据';
+    const kindClass = src.kind === 'rule' ? 'srchip--violet' : 'srchip--good';
+    const scope = src.sensitivity === 'internal' ? '内部' : '公开';
+    const pageText = src.page ? `第 ${src.page} 页` : (src.demo ? '演示规则' : '内部规则');
+    const clauseLabel = src.kind === 'rule' ? src.docId : `§${src.clause}`;
+    const sourceLine = src.kind === 'rule'
+      ? (src.demo ? '演示规则 · 合成数据' : '工艺规则 · 已入库')
+      : `${src.standard} · ${pageText}`;
+    const notice = src.demo
+      ? '演示知识条目，不是标准原文；只引用条款号与短摘录，不展示全文，也不替代工艺工程师确认。'
+      : '知识库条目；只引用条款号与短摘录，不展示全文，也不替代工艺工程师确认。';
+    const context = src.context || `来自已入库文档 ${src.docId}`;
+    return `<div class="evidence__hero">
+        <div class="evidence__kicker"><span class="srchip ${kindClass}">${kindLabel}</span><span class="chip ${src.status === 'current' ? 'chip--good' : 'chip--warn'}">${src.status === 'current' ? '现行' : '已替代'}</span><span class="chip chip--soft">${src.demo ? '演示条目' : '已入库'}</span></div>
+        <h2 id="evidenceTitle">${esc(src.docId)}</h2>
+        <p class="evidence__doc">${esc(src.title)}</p>
+        <p class="evidence__source">${esc(sourceLine)}</p>
+      </div>
+      <div class="evidence__metagrid">
+        <span><small>条款</small><b>${esc(clauseLabel)}</b></span>
+        <span><small>版本</small><b>${esc(src.version)}</b></span>
+        <span><small>生效日期</small><b>${esc(src.effective)}</b></span>
+        <span><small>范围</small><b>${scope}</b></span>
+      </div>
+      <blockquote class="evidence__quote">“${esc(src.excerpt)}”</blockquote>
+      <div class="evidence__context"><span>与当前图纸的关系</span><p>${esc(context)}</p></div>
+      <div class="evidence__tags">${(src.tags || []).map(t => `<span class="chip chip--soft">${esc(t)}</span>`).join('')}</div>
+      <div class="evidence__notice">${svg('info')}<span>${esc(notice)}</span></div>`;
+  }
+
+  function sourceEvidenceFootHTML(src) {
+    const citeText = src.kind === 'rule' ? src.docId : `${src.standard} §${src.clause}`;
+    return `<span class="evidence__footnote">${esc(citeText)}</span>
+      <button type="button" class="btn" data-act="copy-cite" data-copy="${esc(citeText)}">${svg('copy')}复制引用</button>
+      ${src.processField ? `<button type="button" class="btn btn--primary" data-act="use-source" data-cite="${esc(src.id)}">用于本次工艺</button>` : ''}`;
+  }
+
+  function caseEvidenceHTML(c) {
+    const scope = c.sensitivity === 'internal' ? '内部' : '公开';
+    return `<div class="evidence__hero">
+        <div class="evidence__kicker"><span class="srchip srchip--violet">历史案例</span><span class="chip chip--soft">合成数据</span><span class="chip chip--soft">${scope}</span></div>
+        <h2 id="evidenceTitle">${esc(c.caseId)}</h2>
+        <p class="evidence__doc">${esc(c.title)}</p>
+        <p class="evidence__source">${esc(c.material)} · ${esc(c.valve)}</p>
+      </div>
+      <div class="evidence__metagrid">
+        <span><small>日期</small><b>${esc(c.date)}</b></span>
+        <span><small>相似度</small><b>${Math.round(c.similarity * 100)}%</b></span>
+        <span><small>复核</small><b>${c.review === 'confirmed' ? '已确认' : '待确认'}</b></span>
+        <span><small>复核人</small><b>${esc(c.reviewer || '—')}</b></span>
+      </div>
+      <div class="evidence__context"><span>历史工况</span><p>水 ${num(c.conditions.temp, 0)}°C · ${num(c.conditions.flow, 0)} m³/h · 出口 ${num(c.conditions.outletPressure, 2)} MPa · 开度 ${num(c.conditions.opening, 0)}%</p></div>
+      <div class="evidence__metrics">
+        <span><small>ΔP</small><b>${num(c.metrics.deltaP, 1)}</b><em>kPa</em></span>
+        <span><small>vmax</small><b>${num(c.metrics.vmax, 2)}</b><em>m/s</em></span>
+        <span><small>Kv</small><b>${num(c.metrics.kv, 0)}</b><em>m³/h</em></span>
+        <span><small>σ</small><b>${num(c.metrics.sigma, 1)}</b></span>
+      </div>
+      <div class="evidence__caseverdict"><span class="chip ${c.feasible ? 'chip--good' : 'chip--bad'}">${esc(c.verdict)}</span><p>${esc(c.summary)}</p></div>
+      <div class="evidence__notice">${svg('info')}<span>${esc(c.note)} 案例只提供工况和结果作参考，当前图纸仍要重新计算。</span></div>`;
+  }
+
+  function caseEvidenceFootHTML(c) {
+    return `<span class="evidence__footnote">${esc(c.caseId)} · 合成数据</span>
+      <button type="button" class="btn" data-act="copy-case" data-copy="${esc(c.caseId)}">${svg('copy')}复制案例号</button>
+      <button type="button" class="btn btn--primary" data-act="use-case" data-case="${esc(c.id)}">用此工况预填</button>`;
+  }
+
+  function openEvidence(id) {
+    const src = findKnowledge(id);
+    const c = findCase(id);
+    if (!src && !c) return;
+    state.evidenceTrigger = document.activeElement;
+    if (c) {
+      el.evidenceKicker.textContent = '历史案例';
+      el.evidenceMarkIcon.setAttribute('href', '#i-chat');
+      el.evidenceBody.innerHTML = caseEvidenceHTML(c);
+      el.evidenceFoot.innerHTML = caseEvidenceFootHTML(c);
+    } else {
+      el.evidenceKicker.textContent = src.kind === 'rule' ? '工艺规则' : '规范依据';
+      el.evidenceMarkIcon.setAttribute('href', src.kind === 'rule' ? '#i-route' : '#i-doc');
+      el.evidenceBody.innerHTML = sourceEvidenceHTML(src);
+      el.evidenceFoot.innerHTML = sourceEvidenceFootHTML(src);
+    }
+    if (typeof el.evidence.showModal === 'function') {
+      if (!el.evidence.open) el.evidence.showModal();
+    } else {
+      el.evidence.setAttribute('open', '');
+    }
+    el.evidenceBody.scrollTop = 0;
+    requestAnimationFrame(() => el.evidenceClose.focus({ preventScroll: true }));
+    announce(c
+      ? `已打开案例 ${c.caseId}`
+      : src.kind === 'rule'
+        ? `已打开依据 ${src.docId}`
+        : `已打开依据 ${src.docId} §${src.clause}`);
+  }
+
+  function closeEvidence({ restoreFocus = true } = {}) {
+    const trigger = state.evidenceTrigger;
+    state.evidenceTrigger = null;
+    if (el.evidence.open) el.evidence.close();
+    else el.evidence.removeAttribute('open');
+    if (restoreFocus && trigger && trigger.isConnected) trigger.focus({ preventScroll: true });
   }
 
   const LIGHTBOX = {
@@ -2463,6 +3316,7 @@
 
   function startSampleFlow() {
     if (anyRunningRun()) { toast('有一个分析正在运行，先停止它'); return; }
+    showChatView();
     const job = createJob({});
     state.activeId = job.id;
     renderSidebar();
@@ -2471,6 +3325,7 @@
 
   function startSampleInJob(job) {
     if (anyRunningRun()) { toast('有一个分析正在运行，先停止它'); return; }
+    showChatView();
     if (job.report || job.drawing) {
       const newJob = createJob({});
       state.activeId = newJob.id;
@@ -2482,6 +3337,7 @@
   }
 
   function openJob(job) {
+    showChatView();
     state.activeId = job.id;
     state.attachment = null;
     state.filter = 'all';
@@ -2497,6 +3353,7 @@
   }
 
   function newChat() {
+    showChatView();
     state.activeId = null;
     state.attachment = null;
     state.artifactOpen = false;
@@ -2526,6 +3383,10 @@
   /* -------------------------------- actions --------------------------------- */
 
   function handleAct(job, act, node) {
+    if (act === 'open-knowledge') {
+      openKnowledge();
+      return;
+    }
     if (!job) return;
     const source = el.artifact.contains(node) ? 'artifact' : 'chat';
     const closeFirst = ['confirm-process', 'rerun-form', 'rerun-cfd', 'start-default', 'start-opening', 'custom-cfd', 'retry-run'];
@@ -2540,6 +3401,8 @@
       case 'open-process': openArtifact(job, 'process'); break;
       case 'open-cfd': openArtifact(job, 'cfd'); break;
       case 'open-trace': openArtifact(job, 'trace'); break;
+      case 'case-open': openEvidence(node.dataset.case); break;
+      case 'case-prefill': prefillCase(job, node.dataset.case); break;
       case 'close-report': closeArtifact(); break;
       case 'start-default': startAnalysis(job, baseParams(job)); break;
       case 'start-opening': startAnalysis(job, { ...baseParams(job), opening: clamp(Number(node.dataset.opening) || 100, 10, 100) }); break;
@@ -2620,9 +3483,17 @@
       .catch(err => toast(`提交失败：${err.message}`));
   }
 
-  function postApproval(job) {
+  function postApproval(job, overrides = {}) {
     if (!job?.report) { toast('先上传图纸'); return; }
     const review = job.report.process.review;
+    const defaults = {
+      heat: '正火 + 回火，硬度 ≤ 197 HB',
+      ndt: 'RT 20%（对接焊缝）',
+      ra: 'Ra 0.8 μm',
+      reviewer: '张工',
+      note: '',
+      ack: false
+    };
     if (review.status === 'confirmed') {
       let prior = null;
       for (const m of job.messages) {
@@ -2630,12 +3501,12 @@
         if (b) prior = b;
       }
       const values = {
-        heat: prior?.values?.heat || '正火 + 回火，硬度 ≤ 197 HB',
-        ndt: prior?.values?.ndt || 'RT 20%（对接焊缝）',
-        ra: prior?.values?.ra || 'Ra 0.8 μm',
-        reviewer: prior?.values?.reviewer || review.reviewer || '张工',
+        ...defaults,
+        ...(prior?.values || {}),
+        reviewer: prior?.values?.reviewer || review.reviewer || defaults.reviewer,
         note: prior?.values?.note || review.note || '',
-        ack: false
+        ack: false,
+        ...overrides
       };
       addAssistant(job, `当前工艺路线已在 ${esc(dateTime(review.confirmedAt))} 由 <strong>${esc(review.reviewer || '工艺工程师')}</strong> 确认。可以修改下面 3 项后重新冻结，process.review 会更新为新的确认记录。`, [
         { type: 'approval', status: 'open', values }
@@ -2645,10 +3516,42 @@
       return;
     }
     addAssistant(job, '工艺路线有 3 项信息缺失。补充并确认后，我会冻结路线；确认记录写入报告的 process.review。', [
-      { type: 'approval', status: 'open', values: { heat: '正火 + 回火，硬度 ≤ 197 HB', ndt: 'RT 20%（对接焊缝）', ra: 'Ra 0.8 μm', reviewer: '张工', note: '', ack: false } }
+      { type: 'approval', status: 'open', values: { ...defaults, ...overrides } }
     ]);
     renderChat({ force: true });
     focusComposer();
+  }
+
+  function applySourceToProcess(job, id) {
+    const src = findKnowledge(id);
+    if (!src?.processField) { toast('这条依据不对应可填写的工艺项'); return; }
+    if (!job?.report) { toast('先读取图纸'); return; }
+    closeEvidence({ restoreFocus: false });
+    showChatView();
+    const ref = src.kind === 'rule' ? src.docId : `${src.standard} §${src.clause}`;
+    postApproval(job, {
+      [src.processField]: src.processValue,
+      note: `依据 ${ref}（演示条目）`
+    });
+    announce(`已将 ${src.docId} 的依据带入工艺确认`);
+  }
+
+  function prefillCase(job, id) {
+    const c = findCase(id);
+    if (!c) return;
+    if (!job?.report) { toast('先读取图纸，再用案例工况'); return; }
+    closeEvidence({ restoreFocus: false });
+    showChatView();
+    const p = normalizeParams(job, { ...baseParams(job), ...c.conditions });
+    addAssistant(job, `已把 <strong>${esc(c.caseId)}</strong> 的工况填入表单。它只是起点，点击“开始分析”后会按当前图纸重新计算，不复用案例数值。`, [
+      { type: 'note', text: '历史参考，不是当前结论；案例数值不参与本次判定。' },
+      { type: 'toolform', kind: 'conditions', values: p, submitted: false }
+    ]);
+    job.updatedAt = Date.now();
+    renderChat({ force: true });
+    renderSidebar();
+    focusComposer();
+    announce('已用案例工况预填');
   }
 
   function submitApproval(job, msg, form) {
@@ -2853,7 +3756,9 @@
           { label: '这张图有什么问题？', q: '这张图有什么问题？' },
           { label: '材料与明细', q: '材料是什么？' },
           { label: '算一下水力性能', q: '算一下水力性能。' },
-          { label: '生成工艺路线', q: '生成工艺路线。' }
+          { label: '生成工艺路线', q: '生成工艺路线。' },
+          { label: '规范依据', q: '热处理和 NDT 的规范依据是什么？' },
+          { label: '相似案例', q: '有没有类似的 DN150 案例？' }
         ])
       ]
     });
@@ -2889,6 +3794,33 @@
         ])
       ]
     });
+    job.messages.push({ id: `m-${uid()}`, role: 'user', at: now - 3.4 * 60 * 1000, text: '热处理和 NDT 有什么规范依据？' });
+    job.messages.push({
+      id: `m-${uid()}`, role: 'assistant', at: now - 3.3 * 60 * 1000,
+      text: `热处理看演示工艺规则 <strong>R-07</strong>：WCB 粗加工后正火 + 回火，硬度 ≤ 197 HB。NDT 看 <strong>R-09</strong>：对接焊缝按合同比例做 RT，演示默认 20%。标准侧只要求材料、密封面与介质和压力等级相适应。${sourceBar(['rule-r07', 'rule-r09', 'kb-12234-4-2'])}`,
+      blocks: [
+        { type: 'note', text: '演示知识条目，不是标准原文；确认时仍由工艺工程师拍板。' },
+        quickBlock([
+          { label: '确认工艺', act: 'confirm-process', primary: true, icon: 'check' },
+          { label: '找相似案例', q: '有没有类似的 DN150 案例？' },
+          { label: '打开工艺路线', act: 'open-process' }
+        ])
+      ]
+    });
+    job.messages.push({ id: `m-${uid()}`, role: 'user', at: now - 2.3 * 60 * 1000, text: '有没有类似的 DN150 案例？' });
+    job.messages.push({
+      id: `m-${uid()}`, role: 'assistant', at: now - 2.2 * 60 * 1000,
+      text: '我找到 2 个结构化的历史案例（合成数据）。50% 开度那版水力不可行，全开那版通过。它们只作参考，不会改写当前结论。',
+      blocks: [
+        { type: 'cases', ids: ['case-2026-0117', 'case-2026-0092'] },
+        { type: 'note', text: '历史参考，不是当前结论；案例数值不参与本次判定。' },
+        quickBlock([
+          { label: '按当前图纸重算', act: 'rerun-form', primary: true, icon: 'refresh' },
+          { label: '看规范依据', q: '热处理和 NDT 的规范依据是什么？' }
+        ])
+      ]
+    });
+    job.updatedAt = now - 2 * 60 * 1000;
 
     return job;
   }
@@ -2903,6 +3835,59 @@
     el.scrim.addEventListener('click', closeSidebar);
     el.newChatBtn.addEventListener('click', newChat);
     el.crumbHome.addEventListener('click', newChat);
+    el.knowledgeBtn.addEventListener('click', openKnowledge);
+    el.kbBack.addEventListener('click', closeKnowledge);
+    el.kbIngest.addEventListener('click', requestKbIngest);
+    el.kbIngestForm.addEventListener('submit', submitKbIngest);
+    el.kbCancel.addEventListener('click', closeKbIngest);
+    el.kbCancelBtn.addEventListener('click', closeKbIngest);
+    el.kbIngestDialog.addEventListener('click', (e) => {
+      if (e.target === el.kbIngestDialog) closeKbIngest();
+    });
+    el.kbAdmin.addEventListener('click', () => {
+      if (state.adminRequired && state.adminAuthed) logoutAdmin();
+      else openAdminLogin();
+    });
+    el.adminForm.addEventListener('submit', submitAdminLogin);
+    el.adminClose.addEventListener('click', closeAdminLogin);
+    el.adminCancelBtn.addEventListener('click', closeAdminLogin);
+    el.adminDialog.addEventListener('click', (e) => {
+      if (e.target === el.adminDialog) closeAdminLogin();
+    });
+    el.kbInternal.addEventListener('change', () => {
+      if (el.kbInternal.checked && state.adminRequired && !state.adminAuthed) {
+        el.kbInternal.checked = false;
+        state.kbIncludeInternal = false;
+        openAdminLogin('internal');
+        return;
+      }
+      state.kbIncludeInternal = el.kbInternal.checked;
+      loadKnowledge({ quiet: true });
+    });
+    el.kbSearch.addEventListener('input', () => {
+      state.kbQuery = el.kbSearch.value;
+      renderKnowledge();
+    });
+    el.kbTabStandards.addEventListener('click', () => setKbTab('standards'));
+    el.kbTabCases.addEventListener('click', () => setKbTab('cases'));
+    el.knowledgePane.addEventListener('click', (e) => {
+      const tabBtn = e.target.closest('[data-kbtab]');
+      if (tabBtn) { setKbTab(tabBtn.dataset.kbtab); return; }
+      const seg = e.target.closest('[data-kbkind]');
+      if (seg) {
+        state.kbKind = seg.dataset.kbkind;
+        if (state.kbKind === 'case') state.kbTab = 'cases';
+        else if (state.kbKind === 'standard' || state.kbKind === 'rule') state.kbTab = 'standards';
+        renderKnowledge();
+        return;
+      }
+      const citeEl = e.target.closest('[data-cite]');
+      if (citeEl) { openEvidence(citeEl.dataset.cite); return; }
+      const act = e.target.closest('[data-act]');
+      if (!act) return;
+      if (act.dataset.act === 'case-open') openEvidence(act.dataset.case);
+      else if (act.dataset.act === 'case-prefill') prefillCase(activeJob(), act.dataset.case);
+    });
     el.modeInfo.addEventListener('click', () => toast('开发期使用 Mock 抽取；最后接入 Qwen3-VL-4B + GPU'));
     el.reportBtn.addEventListener('click', () => openArtifact(activeJob(), state.artifactTab || 'drawing'));
 
@@ -2989,6 +3974,8 @@
     el.thread.addEventListener('click', (e) => {
       const job = activeJob();
       if (!job) return;
+      const citeEl = e.target.closest('[data-cite]');
+      if (citeEl) { openEvidence(citeEl.dataset.cite); return; }
       const q = e.target.closest('[data-q]');
       if (q) {
         addUser(job, q.dataset.q);
@@ -3058,6 +4045,8 @@
     el.artifactBody.addEventListener('click', (e) => {
       const job = activeJob();
       if (!job) return;
+      const citeEl = e.target.closest('[data-cite]');
+      if (citeEl) { openEvidence(citeEl.dataset.cite); return; }
       const tab = e.target.closest('[data-tab]');
       if (tab) { setArtifactTab(tab.dataset.tab, true); return; }
       const filter = e.target.closest('[data-filter]');
@@ -3084,6 +4073,28 @@
       else if (e.key === 'End') { e.preventDefault(); setArtifactTab('json', true); }
     });
 
+    // evidence drawer
+    el.evidenceClose.addEventListener('click', () => closeEvidence());
+    el.evidence.addEventListener('click', (e) => {
+      if (e.target === el.evidence) closeEvidence();
+    });
+    el.evidence.addEventListener('close', () => {
+      const trigger = state.evidenceTrigger;
+      state.evidenceTrigger = null;
+      if (trigger && trigger.isConnected) trigger.focus({ preventScroll: true });
+    });
+    el.evidenceFoot.addEventListener('click', (e) => {
+      const act = e.target.closest('[data-act]');
+      if (!act) return;
+      if (act.dataset.act === 'copy-cite' || act.dataset.act === 'copy-case') {
+        copyText(act.dataset.copy || '', '已复制');
+      } else if (act.dataset.act === 'use-source') {
+        applySourceToProcess(activeJob(), act.dataset.cite);
+      } else if (act.dataset.act === 'use-case') {
+        prefillCase(activeJob(), act.dataset.case);
+      }
+    });
+
     // lightbox
     el.lightboxClose.addEventListener('click', () => el.lightbox.close());
     el.lightbox.addEventListener('click', (e) => {
@@ -3093,8 +4104,11 @@
     // keyboard
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
+        if (el.evidence.open) return;
         if (el.lightbox.open) return;
+        if (el.kbIngestDialog.open || el.adminDialog.open) return;
         if (state.artifactOpen) { closeArtifact(); return; }
+        if (state.view === 'knowledge') { closeKnowledge(); return; }
         closeSidebar();
       }
     });
@@ -3110,6 +4124,10 @@
     initTheme();
     createDemo();
     bindEvents();
+    el.kbCount.textContent = `${D.KNOWLEDGE.length} 条`;
+    renderKnowledge();
+    refreshAdminStatus();
+    loadKnowledge({ quiet: true });
     renderSidebar();
     renderChat();
     refreshComposer();

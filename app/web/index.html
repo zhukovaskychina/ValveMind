@@ -6,10 +6,10 @@
   <meta name="theme-color" content="#ffffff">
   <meta name="description" content="ValveMind — 在对话里读图、问图、做水力校核的阀门工程 Agent">
   <title>ValveMind · 阀门图纸 Agent</title>
-  <link rel="stylesheet" href="styles.css?v=20261210j">
-  <script src="data.js?v=20261210j" defer></script>
-  <script type="module" src="api.js?v=20261210k"></script>
-  <script src="app.js?v=20261210k" defer></script>
+  <link rel="stylesheet" href="styles.css?v=20261211i">
+  <script src="data.js?v=20261211i" defer></script>
+  <script type="module" src="api.js?v=20261211i"></script>
+  <script src="app.js?v=20261211i" defer></script>
 </head>
 <body>
   <a class="skip" href="#composerInput">跳到输入框</a>
@@ -65,6 +65,11 @@
       </div>
 
       <button class="newbtn" id="newChatBtn" type="button"><svg class="icon"><use href="#i-plus"/></svg>新对话</button>
+      <button class="newbtn newbtn--quiet" id="knowledgeBtn" type="button">
+        <svg class="icon" aria-hidden="true"><use href="#i-doc"/></svg>
+        <span>知识库</span>
+        <span class="newbtn__meta" id="kbCount">8 条</span>
+      </button>
 
       <div class="searchwrap">
         <svg class="icon searchwrap__icon" aria-hidden="true"><use href="#i-search"/></svg>
@@ -167,6 +172,61 @@
           </div>
         </section>
 
+        <section class="knowledgepane" id="knowledgePane" aria-label="知识库管理" hidden>
+          <div class="kbscroll">
+            <div class="kbwrap">
+              <header class="kbhead">
+                <div class="kbhead__main">
+                  <div class="kebrow">KNOWLEDGE BASE · <span id="kbMode">本地演示</span></div>
+                  <h1>知识库</h1>
+                  <p>规范知识按条款入库，案例记忆只存结构化结果；两者都只作依据，不改写当前判定。</p>
+                </div>
+                <div class="kbhead__actions">
+                  <button class="btn" id="kbBack" type="button">返回对话</button>
+                  <button class="btn btn--ghost kbadmin" id="kbAdmin" type="button" hidden><svg class="icon" aria-hidden="true"><use href="#i-lock"/></svg><span id="kbAdminLabel">管理员登录</span></button>
+                  <button class="btn btn--primary" id="kbIngest" type="button"><svg class="icon" aria-hidden="true"><use href="#i-upload"/></svg>上传规范</button>
+                </div>
+              </header>
+
+              <div class="kbstats" id="kbStats"></div>
+
+              <div class="kbtoolbar">
+                <div class="searchwrap kbsearch">
+                  <svg class="icon searchwrap__icon" aria-hidden="true"><use href="#i-search"/></svg>
+                  <input id="kbSearch" type="search" placeholder="搜索文档、条款、案例号…" aria-label="搜索知识库" autocomplete="off">
+                </div>
+                <div class="kbseg" role="group" aria-label="知识类型">
+                  <button class="kbseg__btn is-active" type="button" data-kbkind="all">全部</button>
+                  <button class="kbseg__btn" type="button" data-kbkind="standard">规范</button>
+                  <button class="kbseg__btn" type="button" data-kbkind="rule">工艺规则</button>
+                  <button class="kbseg__btn" type="button" data-kbkind="case">案例</button>
+                </div>
+                <label class="kbcheck"><input type="checkbox" id="kbInternal"> 包含内部</label>
+              </div>
+
+              <div class="kbtabs" role="tablist" aria-label="知识库视图">
+                <button class="kbtab is-active" id="kbTabStandards" type="button" role="tab" aria-selected="true" aria-controls="kbBody" data-kbtab="standards">规范知识 <span id="kbStandardCount">0</span></button>
+                <button class="kbtab" id="kbTabCases" type="button" role="tab" aria-selected="false" aria-controls="kbBody" data-kbtab="cases">案例记忆 <span id="kbCaseCount">0</span></button>
+              </div>
+
+              <div class="kbpanel" id="kbBody" role="tabpanel" aria-labelledby="kbTabStandards"></div>
+
+              <div class="kbfoot">
+                <div class="kbcard">
+                  <span class="kbsmall">入库要求</span>
+                  <strong>先治理，再检索</strong>
+                  <ul><li>必须有文档、版本、生效日期、条款号和敏感级别。</li><li>按条款切分，表格不拆；只保留短摘录。</li><li>无授权文档不入库，不进入公开演示。</li></ul>
+                </div>
+                <div class="kbcard">
+                  <span class="kbsmall">当前范围</span>
+                  <strong>演示数据 + 已入库规范</strong>
+                  <p>公开演示只含合成案例和演示知识条目；标准全文不进入仓库。上传入口走 <code>POST /api/knowledge/ingest</code>，需要时配置管理令牌。</p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
         <aside class="artifact" id="artifact" hidden aria-label="分析报告">
           <div class="artifact__head">
             <div class="artifact__heading">
@@ -186,6 +246,75 @@
       </div>
     </div>
   </div>
+
+  <dialog id="adminDialog" class="kbdialog kbdialog--narrow" aria-labelledby="adminTitle" aria-modal="true">
+    <form class="kbdialog__panel" id="adminForm">
+      <header class="kbdialog__head">
+        <div class="kbdialog__heading">
+          <span class="kbdialog__kicker">ADMIN ACCESS</span>
+          <h2 id="adminTitle">管理员登录</h2>
+        </div>
+        <button class="icon-btn" id="adminClose" type="button" aria-label="关闭管理员登录"><svg class="icon"><use href="#i-close"/></svg></button>
+      </header>
+      <div class="kbdialog__scroll">
+        <p class="kbdialog__lead">输入服务端配置的 <code>VALVEMIND_ADMIN_TOKEN</code>，解锁上传、删除和内部文档查看。</p>
+        <label class="kbfield kbfield--full"><span>管理令牌</span><input id="adminToken" type="password" placeholder="X-Admin-Token" autocomplete="current-password" required></label>
+        <p class="kbdialog__note">令牌只保存在当前标签页的 sessionStorage，关闭标签页即失效；公开检索和对话不需要登录。</p>
+      </div>
+      <footer class="kbdialog__foot">
+        <span class="kbdialog__error" id="adminError" role="alert"></span>
+        <button class="btn" type="button" id="adminCancelBtn">取消</button>
+        <button class="btn btn--primary" type="submit" id="adminSubmit">登录</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <dialog id="kbIngestDialog" class="kbdialog" aria-labelledby="kbIngestTitle" aria-modal="true">
+    <form class="kbdialog__panel" id="kbIngestForm">
+      <header class="kbdialog__head">
+        <div class="kbdialog__heading">
+          <span class="kbdialog__kicker">KNOWLEDGE INGEST</span>
+          <h2 id="kbIngestTitle">上传规范</h2>
+        </div>
+        <button class="icon-btn" id="kbCancel" type="button" aria-label="关闭上传窗口"><svg class="icon"><use href="#i-close"/></svg></button>
+      </header>
+      <div class="kbdialog__scroll">
+        <div class="kbdialog__grid">
+          <label class="kbfield kbfield--full"><span>文件 · PDF / TXT / MD</span><input id="kbFile" type="file" accept=".pdf,.txt,.md,.markdown" required></label>
+          <label class="kbfield"><span>类型</span><select id="kbKind"><option value="standard">规范</option><option value="rule">工艺规则</option></select></label>
+          <label class="kbfield"><span>文档 ID</span><input id="kbDocId" type="text" placeholder="gb-12234-2019" required autocomplete="off"></label>
+          <label class="kbfield kbfield--full"><span>标题</span><input id="kbTitle" type="text" placeholder="石油、石化及相关工业用钢制闸阀" required autocomplete="off"></label>
+          <label class="kbfield"><span>标准号</span><input id="kbStandard" type="text" placeholder="GB/T 12234" required autocomplete="off"></label>
+          <label class="kbfield"><span>版本</span><input id="kbVersion" type="text" placeholder="2019" required autocomplete="off"></label>
+          <label class="kbfield"><span>生效日期</span><input id="kbEffective" type="date" required></label>
+          <label class="kbfield"><span>来源</span><input id="kbSource" type="text" value="公司标准库" required autocomplete="off"></label>
+          <label class="kbfield"><span>敏感级别</span><select id="kbSensitivity"><option value="public">公开</option><option value="internal">内部</option></select></label>
+          <label class="kbfield"><span>语言</span><select id="kbLanguage"><option value="zh">中文</option><option value="en">英文</option></select></label>
+          <label class="kbfield kbfield--full"><span>标签</span><input id="kbTags" type="text" placeholder="结构长度, DN150, 闸阀" autocomplete="off"></label>
+        </div>
+        <p class="kbdialog__note">入库会按条款号切分并写入 FTS5 索引；只接受授权文档，扫描件需先 OCR。单文件最大 20 MB。</p>
+      </div>
+      <footer class="kbdialog__foot">
+        <span class="kbdialog__error" id="kbFormError" role="alert"></span>
+        <button class="btn" type="button" id="kbCancelBtn">取消</button>
+        <button class="btn btn--primary" type="submit" id="kbSubmit">入库</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <dialog id="evidenceDrawer" class="evidence" aria-labelledby="evidenceTitle" aria-modal="true">
+    <div class="evidence__panel">
+      <header class="evidence__bar">
+        <div class="evidence__barmain">
+          <span class="evidence__barmark"><svg class="icon" aria-hidden="true"><use id="evidenceMarkIcon" href="#i-doc"/></svg></span>
+          <span class="evidence__barlabel" id="evidenceKicker">知识依据</span>
+        </div>
+        <button class="icon-btn" id="evidenceClose" type="button" aria-label="关闭依据"><svg class="icon"><use href="#i-close"/></svg></button>
+      </header>
+      <div class="evidence__scroll" id="evidenceBody"></div>
+      <footer class="evidence__foot" id="evidenceFoot"></footer>
+    </div>
+  </dialog>
 
   <dialog id="lightbox" class="lightbox" aria-label="图片预览">
     <button type="button" class="icon-btn lightbox__close" id="lightboxClose" aria-label="关闭预览"><svg class="icon"><use href="#i-close"/></svg></button>
