@@ -22,6 +22,7 @@ class GeometrySpec:
     boundaries: dict[str, list[tuple[int, int]]]
     params: dict[str, float]
     assumptions: list[str]
+    source: str = "template"
 
 
 def load_dimensions(path: Path) -> dict[tuple[int, int], StandardDims]:
@@ -49,6 +50,7 @@ def build_geometry(
     valve: ValveParams,
     conditions: Conditions,
     table_path: Path = Path("data/standards/gate_valve_dimensions.csv"),
+    drawing_path: Path | None = None,
 ) -> GeometrySpec:
     pn = valve.pn if valve.pn is not None else 16
     dimensions = load_dimensions(table_path)
@@ -135,22 +137,49 @@ def build_geometry(
         "gate": [(3, 4), (4, 5), (5, 6)],
     }
 
+    params = {
+        "dn": dn,
+        "pn": float(pn),
+        "face_to_face_mm": face_to_face,
+        "seat_bore_mm": seat_bore,
+        "gate_thickness_mm": gate_thickness,
+        "gap_mm": gap,
+        "upstream_mm": upstream,
+        "downstream_mm": downstream,
+        "cavity_h_mm": cavity_h,
+        "pipe_h_mm": pipe_h,
+    }
+
+    if drawing_path is not None:
+        from app.engine.cfd.contour import extract_fluid_contour
+
+        extraction = extract_fluid_contour(
+            drawing_path, face_to_face, upstream, downstream
+        )
+        if extraction is not None:
+            params["gap_mm"] = extraction.bore_mm
+            params["contour_bore_mm"] = extraction.bore_mm
+            assumptions.append(
+                f"2D 流体轮廓从图纸 {Path(drawing_path).name} "
+                f"第 {extraction.page + 1} 页提取：{extraction.vertices} 个顶点，"
+                f"比例 {extraction.scale_mm_per_pt:.3f} mm/pt，"
+                f"流道高 {extraction.bore_mm:.1f} mm"
+            )
+            assumptions.append("闸板开度按图纸剖面所示流道计算，不单独建模")
+            return GeometrySpec(
+                polygon=extraction.polygon,
+                boundaries={"inlet": [], "outlet": [], "wall": [], "gate": []},
+                params=params,
+                assumptions=assumptions,
+                source="drawing",
+            )
+        assumptions.append("未能从图纸提取闭合流体轮廓，回退模板几何")
+
     assumptions.append("2D 中截面模板；几何为 demo 近似，未做实验验证")
 
     return GeometrySpec(
         polygon=polygon,
         boundaries=boundaries,
-        params={
-            "dn": dn,
-            "pn": float(pn),
-            "face_to_face_mm": face_to_face,
-            "seat_bore_mm": seat_bore,
-            "gate_thickness_mm": gate_thickness,
-            "gap_mm": gap,
-            "upstream_mm": upstream,
-            "downstream_mm": downstream,
-            "cavity_h_mm": cavity_h,
-            "pipe_h_mm": pipe_h,
-        },
+        params=params,
         assumptions=assumptions,
     )

@@ -24,7 +24,7 @@
 ## 架构
 
 - `app/agent/`：LangGraph 编排。`intake` 读图 + 检查 + 工艺，`cfd` 几何 → 网格 → OpenFOAM → 后处理 → 结果卡，`review` 人工复核工艺缺失项。
-- `app/engine/`：确定性工具。PDF、抽取、规则检查、工艺规则、gmsh 网格、OpenFOAM case/求解、后处理、标准图。
+- `app/engine/`：确定性工具。PDF、抽取、规则检查、工艺规则、图纸轮廓提取、gmsh 网格、OpenFOAM case/求解、后处理、标准图。CFD 几何优先使用图纸剖面里提取的真实 2D 流道轮廓，提取失败时回退参数化模板，报告标注 `geometry.source`。
 - `app/llm/`：只做路由与解释；只接收结构化结果卡，不接收 PDF/图片。无 Key 时回退模板。
 - `app/jobs/`：SQLite 任务、运行、事件、复核记录。
 - `app/web/`：chat-first 前端；示例图纸走内置演示数据。
@@ -90,9 +90,12 @@ export VALVEMIND_LLM_MODEL=gpt-4o-mini
 
 ## 自定义图与知识库
 
-- 自定义图（沙箱执行用户/Agent 生成代码）：v1.1 计划，v1 未启用。
-- 案例检索：v1.1 计划。
-- 标准知识库 RAG：v1.2 计划。
+- 标准/工艺规则入库：`POST /api/knowledge/ingest`，接受 PDF/TXT/MD + 元数据，按条款切分后写入 SQLite FTS5。
+- 检索：`POST /api/knowledge/search`，按条款与元数据过滤；公开检索默认排除 `sensitivity=internal`。
+- 管理：`GET /api/knowledge/docs`、`GET /api/knowledge/docs/{doc_id}`、`DELETE /api/knowledge/docs/{doc_id}`；前端“知识库”页可直接上传和检索。
+- 管理令牌：设置 `VALVEMIND_ADMIN_TOKEN` 后，上传、删除和内部文档需要 `X-Admin-Token`；前端知识库页提供“管理员登录”，令牌只保存在当前标签页的 `sessionStorage`。
+- 数据位置：`outputs/knowledge.db` 与 `outputs/knowledge/`（已忽略）；首次启动会 seed 演示条目，`VALVEMIND_SEED_KNOWLEDGE=0` 可关闭。
+- 自定义图（沙箱执行用户/Agent 生成代码）：v1.1 计划，v1 未启用；案例检索仍为演示数据。
 
 ## 外发合规
 

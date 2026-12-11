@@ -49,3 +49,27 @@ def test_full_open_gate_clears_the_bore():
     geom = build_geometry(valve(opening_pct=100), conditions(), TABLE)
     gate_bottom = geom.polygon[4][1]
     assert gate_bottom >= geom.params["pipe_h_mm"] / 2 - 1e-6
+
+
+def test_drawing_contour_replaces_template_polygon():
+    template = build_geometry(valve(), conditions(), TABLE)
+    geom = build_geometry(
+        valve(), conditions(), TABLE, drawing_path=Path("app/demo/sample.pdf")
+    )
+    assert geom.source == "drawing"
+    assert geom.polygon != template.polygon
+    assert max(p[1] for p in geom.polygon) >= 80
+    assert any("轮廓" in item for item in geom.assumptions)
+
+
+def test_unreadable_drawing_falls_back_to_template(tmp_path):
+    import pymupdf
+
+    plain = tmp_path / "plain.pdf"
+    doc = pymupdf.open()
+    doc.new_page(width=400, height=400)
+    doc.save(plain)
+    doc.close()
+    geom = build_geometry(valve(), conditions(), TABLE, drawing_path=plain)
+    assert geom.source == "template"
+    assert any("回退" in item for item in geom.assumptions)

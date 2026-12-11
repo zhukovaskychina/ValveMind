@@ -43,6 +43,27 @@ def test_mesh_uses_prisms_not_tetrahedra(tmp_path):
     assert types == {"wedge"}
 
 
+def test_drawn_contour_refines_mesh_to_its_bore(tmp_path):
+    from app.engine.cfd.geometry import GeometrySpec
+
+    polygon = [(-750, -45), (1780, -45), (1780, 45), (-750, 45), (-750, -45)]
+    drawn = GeometrySpec(
+        polygon=polygon,
+        boundaries={},
+        params={
+            "dn": 150.0, "pn": 16.0, "face_to_face_mm": 280.0,
+            "seat_bore_mm": 135.0, "gate_thickness_mm": 12.0, "gap_mm": 90.0,
+            "upstream_mm": 750.0, "downstream_mm": 1500.0,
+            "cavity_h_mm": 180.0, "pipe_h_mm": 150.0,
+            "contour_bore_mm": 90.0,
+        },
+        assumptions=[],
+        source="drawing",
+    )
+    info = generate_mesh(drawn, "coarse", tmp_path)
+    assert info.cells > 4000
+
+
 def test_set_patch_types_marks_empty_and_wall(tmp_path):
     from app.engine.cfd.mesh import _set_patch_types
 

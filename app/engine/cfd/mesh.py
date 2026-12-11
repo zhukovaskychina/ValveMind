@@ -33,6 +33,7 @@ def _assign_physical_groups(geom: GeometrySpec, thickness: float) -> list[str]:
     x_left = face / 2 - gate_thickness / 2
     x_right = face / 2 + gate_thickness / 2
     gate_bottom = geom.polygon[4][1] * scale
+    has_gate_slot = getattr(geom, "source", "template") == "template"
 
     groups: dict[str, list[int]] = {
         "inlet": [],
@@ -55,13 +56,15 @@ def _assign_physical_groups(geom: GeometrySpec, thickness: float) -> list[str]:
         elif x_flat and abs(xmin - outlet_x) <= tol:
             groups["outlet"].append(tag)
         elif (
-            x_flat
+            has_gate_slot
+            and x_flat
             and (abs(xmin - x_left) <= tol or abs(xmin - x_right) <= tol)
             and ymin >= gate_bottom - tol
         ):
             groups["gate"].append(tag)
         elif (
-            y_flat
+            has_gate_slot
+            and y_flat
             and abs(ymin - gate_bottom) <= tol
             and xmin >= x_left - tol
             and xmax <= x_right + tol
@@ -83,7 +86,11 @@ def generate_mesh(geom: GeometrySpec, level: str, out_dir: Path) -> MeshInfo:
 
     dn = float(geom.params.get("dn", 100.0))
     size_factor = {"coarse": 0.10, "medium": 0.06, "fine": 0.04}.get(level, 0.10)
-    max_size = max(dn * size_factor, 4.0) * 0.001
+    max_size = max(dn * size_factor, 4.0)
+    bore = geom.params.get("contour_bore_mm")
+    if bore is not None:
+        max_size = min(max_size, max(float(bore) / 10.0, 3.0))
+    max_size *= 0.001
     min_size = max(dn * 0.02, 1.0) * 0.001
     thickness = max(dn * 0.1, 1.0) * 0.001
 

@@ -42,22 +42,34 @@ def _inlet_u(conditions: Conditions) -> str:
 """
 
 
-def _wall_field(field_type: str, value: str = "0") -> str:
-    return f"""    wall
+def _patches(mesh) -> set[str] | None:
+    groups = getattr(mesh, "groups", None)
+    return set(groups) if groups else None
+
+
+def _has(patches: set[str] | None, name: str) -> bool:
+    return patches is None or name in patches
+
+
+def _wall_field(
+    field_type: str, value: str = "0", patches: set[str] | None = None
+) -> str:
+    blocks = ""
+    for name in ("wall", "gate"):
+        if _has(patches, name):
+            blocks += f"""    {name}
     {{
         type        {field_type};
         value       uniform {value};
-    }}
-    gate
-    {{
-        type        {field_type};
-        value       uniform {value};
-    }}
-    frontAndBack
-    {{
-        type        empty;
     }}
 """
+    if _has(patches, "frontAndBack"):
+        blocks += """    frontAndBack
+    {
+        type        empty;
+    }
+"""
+    return blocks
 
 
 def _clear_stale_results(case_dir: Path) -> None:
@@ -80,6 +92,7 @@ def write_case(
 ) -> CasePaths:
     case_dir = Path(out_dir)
     _clear_stale_results(case_dir)
+    patches = _patches(mesh)
     (case_dir / "0").mkdir(parents=True, exist_ok=True)
     (case_dir / "constant").mkdir(parents=True, exist_ok=True)
     (case_dir / "system").mkdir(parents=True, exist_ok=True)
@@ -89,29 +102,39 @@ dimensions      [0 1 -1 0 0 0 0];
 internalField   uniform (0 0 0);
 boundaryField
 {
-""" + _inlet_u(conditions) + """    outlet
+"""
+    if _has(patches, "inlet"):
+        u += _inlet_u(conditions)
+    if _has(patches, "outlet"):
+        u += """    outlet
     {
         type        zeroGradient;
     }
-""" + _wall_field("noSlip") + "}\n"
+"""
+    u += _wall_field("noSlip", patches=patches) + "}\n"
     (case_dir / "0" / "U").write_text(u, encoding="utf-8")
 
     outlet_pa = conditions.outlet_pressure_kpa_abs * 1000.0 / 998.2
-    p = _foam_header("volScalarField", "p") + f"""
+    p = _foam_header("volScalarField", "p") + """
 dimensions      [0 2 -2 0 0 0 0];
 internalField   uniform 0;
 boundaryField
-{{
-    inlet
-    {{
+{
+"""
+    if _has(patches, "inlet"):
+        p += """    inlet
+    {
         type        zeroGradient;
-    }}
-    outlet
+    }
+"""
+    if _has(patches, "outlet"):
+        p += f"""    outlet
     {{
         type        fixedValue;
         value       uniform {outlet_pa};
     }}
-""" + _wall_field("zeroGradient") + "}\n"
+"""
+    p += _wall_field("zeroGradient", patches=patches) + "}\n"
     (case_dir / "0" / "p").write_text(p, encoding="utf-8")
 
     k = _foam_header("volScalarField", "k") + """
@@ -119,16 +142,21 @@ dimensions      [0 2 -2 0 0 0 0];
 internalField   uniform 0.015;
 boundaryField
 {
-    inlet
+"""
+    if _has(patches, "inlet"):
+        k += """    inlet
     {
         type        fixedValue;
         value       uniform 0.015;
     }
-    outlet
+"""
+    if _has(patches, "outlet"):
+        k += """    outlet
     {
         type        zeroGradient;
     }
-""" + _wall_field("kqRWallFunction", "0.015") + "}\n"
+"""
+    k += _wall_field("kqRWallFunction", "0.015", patches=patches) + "}\n"
     (case_dir / "0" / "k").write_text(k, encoding="utf-8")
 
     omega = _foam_header("volScalarField", "omega") + """
@@ -136,16 +164,21 @@ dimensions      [0 0 -1 0 0 0 0];
 internalField   uniform 10;
 boundaryField
 {
-    inlet
+"""
+    if _has(patches, "inlet"):
+        omega += """    inlet
     {
         type        fixedValue;
         value       uniform 10;
     }
-    outlet
+"""
+    if _has(patches, "outlet"):
+        omega += """    outlet
     {
         type        zeroGradient;
     }
-""" + _wall_field("omegaWallFunction", "10") + "}\n"
+"""
+    omega += _wall_field("omegaWallFunction", "10", patches=patches) + "}\n"
     (case_dir / "0" / "omega").write_text(omega, encoding="utf-8")
 
     nut = _foam_header("volScalarField", "nut") + """
@@ -153,17 +186,16 @@ dimensions      [0 2 -1 0 0 0 0];
 internalField   uniform 0;
 boundaryField
 {
-    inlet
-    {
+"""
+    for name in ("inlet", "outlet"):
+        if _has(patches, name):
+            nut += f"""    {name}
+    {{
         type        calculated;
         value       uniform 0;
-    }
-    outlet
-    {
-        type        calculated;
-        value       uniform 0;
-    }
-""" + _wall_field("nutkWallFunction", "0") + "}\n"
+    }}
+"""
+    nut += _wall_field("nutkWallFunction", "0", patches=patches) + "}\n"
     (case_dir / "0" / "nut").write_text(nut, encoding="utf-8")
 
     transport = _foam_header("dictionary", "transportProperties") + """

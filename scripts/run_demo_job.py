@@ -236,12 +236,12 @@ def _assemble_report_factory(
 def _geometry_info(geometry) -> CfdGeometryInfo:
     if isinstance(geometry, dict):
         return CfdGeometryInfo(
-            source="template",
+            source=geometry.get("source", "template"),
             params={k: float(v) for k, v in geometry.get("params", {}).items()},
             assumptions=list(geometry.get("assumptions", [])),
         )
     return CfdGeometryInfo(
-        source="template",
+        source=getattr(geometry, "source", "template"),
         params={k: float(v) for k, v in geometry.params.items()},
         assumptions=list(geometry.assumptions),
     )
@@ -295,7 +295,7 @@ def run_demo(params_path: Path = DEMO_DIR / "sample_params.json") -> dict:
 
     conditions = request.conditions
     valve = request.drawing_data.valve
-    geometry = build_geometry(valve, conditions)
+    geometry = build_geometry(valve, conditions, drawing_path=pdf_path)
     mesh = _fake_mesh(geometry, conditions.mesh_level) if fake else generate_mesh(
         geometry, conditions.mesh_level, OUT_DIR / "mesh"
     )
@@ -308,7 +308,7 @@ def run_demo(params_path: Path = DEMO_DIR / "sample_params.json") -> dict:
         mesh_dir = OUT_DIR / "mesh"
         if Path(out_dir).name == "reference" and float(valve.opening_pct) < 100:
             ref_valve = valve.model_copy(update={"opening_pct": 100})
-            case_geom = build_geometry(ref_valve, cond)
+            case_geom = build_geometry(ref_valve, cond, drawing_path=pdf_path)
             mesh_dir = OUT_DIR / "mesh_reference"
             case_mesh = (
                 _fake_mesh(case_geom, cond.mesh_level)
