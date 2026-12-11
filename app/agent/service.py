@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 from datetime import datetime, timezone
+from pathlib import Path
 from uuid import uuid4
 
 from app.jobs.store import JobStore
@@ -13,10 +14,17 @@ def _now() -> str:
 
 
 class RunService:
-    def __init__(self, store: JobStore, checkpointer, graphs: dict):
+    def __init__(
+        self,
+        store: JobStore,
+        checkpointer,
+        graphs: dict,
+        output_dir: str | Path = "outputs/jobs",
+    ):
         self.store = store
         self.checkpointer = checkpointer
         self.graphs = graphs
+        self.output_dir = Path(output_dir)
         self._semaphore = asyncio.Semaphore(1)
         self._pending: list[str] = []
 
@@ -31,15 +39,46 @@ class RunService:
         self._pending.append(run_id)
         return run_id
 
+    def _fail(self, run_id: str, job_id: str, kind: str, message: str) -> None:
+        self.store.append_event(
+            run_id,
+            job_id,
+            {
+                "seq": 0,
+                "type": "failed",
+                "stage": kind,
+                "title": message,
+            },
+        )
+        self.store.update_run(run_id, status="failed", error=message, finished_at=_now())
+        self.store.update(job_id, status="failed", error=message)
+
+    def _persist_result(self, job_id: str, run_id: str, result: dict) -> str | None:
+        report = result.get("report")
+        result_path = result.get("result_path")
+        if result_path:
+            self.store.update(job_id, result_path=str(result_path))
+            return str(result_path)
+        if report is None:
+            return None
+        path = self.output_dir / job_id / "runs" / run_id / "report.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+        self.store.update(job_id, result_path=str(path))
+        return str(path)
+
     def run_once(self, run_id: str) -> None:
         run = self.store.get_run(run_id)
         if run is None:
             return
+        job_id = run["job_id"]
         graph = self.graphs.get(run["kind"])
         if graph is None:
-            raise KeyError(f"no graph for run kind: {run['kind']}")
+            self._fail(run_id, job_id, run["kind"], f"no graph for run kind: {run['kind']}")
+            return
 
-        job_id = run["job_id"]
         params = json.loads(run["params_json"] or "{}")
         self.store.update_run(run_id, status="running", started_at=_now())
         self.store.update(
@@ -58,25 +97,21 @@ class RunService:
         try:
             result = graph.invoke(state, config)
         except Exception as exc:
-            self.store.append_event(
-                run_id,
-                job_id,
-                {
-                    "seq": 1,
-                    "type": "failed",
-                    "stage": run["kind"],
-                    "title": str(exc),
-                },
-            )
-            self.store.update_run(
-                run_id, status="failed", error=str(exc), finished_at=_now()
-            )
-            self.store.update(job_id, status="failed", error=str(exc))
+            self._fail(run_id, job_id, run["kind"], str(exc))
             raise
 
         events = result.get("events", []) if isinstance(result, dict) else []
         for item in events:
             self.store.append_event(run_id, job_id, item)
+        if not any(item.get("type") in ("done", "failed") for item in events):
+            self.store.append_event(
+                run_id,
+                job_id,
+                {"seq": 0, "type": "done", "stage": run["kind"], "title": "完成"},
+            )
+
+        if isinstance(result, dict):
+            self._persist_result(job_id, run_id, result)
 
         self.store.update_run(run_id, status="done", progress=100, finished_at=_now())
         if run["kind"] == "intake":
