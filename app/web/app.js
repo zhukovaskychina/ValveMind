@@ -689,6 +689,13 @@
     return job.drawing.name;
   }
 
+  function provenanceLabel(job) {
+    const pipeline = job?.report?.provenance?.pipeline;
+    if (pipeline === 'openfoam') return '图纸抽取 · OpenFOAM 实算';
+    if (pipeline === 'fake') return '图纸抽取 · OpenFOAM 合成演示';
+    return 'Mock 抽取 · 本地演示';
+  }
+
   function buildSkeleton(job, intakeRun) {
     return {
       extraction: clone(D.SAMPLE),
@@ -1204,17 +1211,31 @@
   function startDrawingFlow(job, drawing, text) {
     if (anyRunningRun()) { toast('有一个分析正在运行，先停止它'); return; }
     job.drawing = drawing;
-    if (API() && drawing.file) {
-      API().createJob(drawing.file, buildAnalyzePayload(job))
-        .then(res => { job.apiId = res.job_id; })
-        .catch(err => { job.apiError = err.message; });
-    }
     job.status = 'reading';
     job.updatedAt = Date.now();
     addUser(job, text || '分析这张图纸。', drawing);
     renderChat({ force: true });
     renderSidebar();
     refreshComposer();
+    if (API() && drawing.file) {
+      const p = normalizeParams(job, baseParams(job));
+      API().createJob(drawing.file, buildAnalyzePayload(job))
+        .then(res => {
+          job.apiId = res.job_id;
+          const stages = D.STAGES.filter(s => ['convert', 'extract', 'checks', 'process', 'geometry', 'mesh', 'solve', 'post', 'report'].includes(s.id));
+          startApiRun(job, p, 'full', 'full', stages, false, `读取图纸并做水力校核。工况：${paramSentence(p)}。`);
+        })
+        .catch(err => {
+          job.apiError = err.message;
+          job.status = 'failed';
+          job.updatedAt = Date.now();
+          addAssistant(job, `上传或创建任务失败：${esc(err.message)}`, []);
+          renderChat();
+          renderSidebar();
+          refreshComposer();
+        });
+      return;
+    }
     startIntake(job);
   }
 
@@ -1286,7 +1307,7 @@
     job.status = 'running';
     job.updatedAt = Date.now();
     if (API() && job.apiId) {
-      startApiRun(job, p, 'cfd', 'full', D.STAGES.filter(s => ['geometry', 'mesh', 'solve', 'post', 'report'].includes(s.id)), false);
+      startApiRun(job, p, 'full', 'full', D.STAGES.filter(s => ['geometry', 'mesh', 'solve', 'post', 'report'].includes(s.id)), false);
       return;
     }
     const stages = D.STAGES.filter(s => ['geometry', 'mesh', 'solve', 'post', 'report'].includes(s.id));
@@ -1312,7 +1333,7 @@
     job.status = 'running';
     job.updatedAt = Date.now();
     if (API() && job.apiId) {
-      startApiRun(job, p, 'rerun', 'rerun', D.STAGES.filter(s => ['geometry', 'mesh', 'solve', 'post'].includes(s.id)), true);
+      startApiRun(job, p, 'full', 'rerun', D.STAGES.filter(s => ['geometry', 'mesh', 'solve', 'post'].includes(s.id)), true);
       return;
     }
     const stages = D.STAGES.filter(s => ['geometry', 'mesh', 'solve', 'post'].includes(s.id));
@@ -1330,11 +1351,11 @@
     });
   }
 
-  function startApiRun(job, p, kind, runKind, stages, rerun) {
+  function startApiRun(job, p, kind, runKind, stages, rerun, text) {
     const run = createRun(job, runKind, stages, { params: p, cfd: null });
-    const text = rerun
+    text = text || (rerun
       ? `只重算 CFD，复用图纸与工艺。开度 ${num(p.opening, 0)}%，入口 ${num(p.flow, 1)} m³/h。`
-      : `开始水力校核。工况：${paramSentence(p)}。`;
+      : `开始水力校核。工况：${paramSentence(p)}。`);
     addAssistant(job, text, [{ type: 'run', runId: run.id }]);
     renderChat({ force: true });
     renderSidebar();
@@ -1376,6 +1397,36 @@
     };
   }
 
+  function apiReportView(job, result) {
+    const drawing = result.drawing || {};
+    const dn = drawing.valve?.dn;
+    const extraction = {
+      ...clone(D.SAMPLE),
+      ...drawing,
+      meta: {
+        drawingNo: drawing.drawing_no || '未编号',
+        title: drawing.title || '',
+        valve: dn ? `DN${dn} ${drawing.valve?.type === 'gate' ? '闸阀' : drawing.valve?.type || '阀门'}` : ''
+      }
+    };
+    return {
+      extraction,
+      extractionMeta: result.extraction || null,
+      checks: result.checks || [],
+      process: result.process || { rows: [], missing: [], review: { status: 'pending' } },
+      narration: result.narration || null,
+      summary: result.summary || '',
+      provenance: result.provenance || null,
+      cfd: { status: 'none' },
+      drawing: job.drawing,
+      params: null,
+      trace: [],
+      log: [],
+      createdAt: job.createdAt,
+      duration: 0
+    };
+  }
+
   async function pollApiRun(job, run, rerun) {
     let after = 0;
     while (true) {
@@ -1402,10 +1453,13 @@
           const result = await API().getResult(job.apiId);
           const cfd = normalizeApiCfd(result.cfd || result, run.ctx.params);
           run.ctx.cfd = cfd;
-          job.report = result;
+          job.report = apiReportView(job, result);
           job.report.cfd = cfd;
+          job.report.params = run.ctx.params;
           job.report.trace = run.trace;
           job.report.log = run.log.map(item => item.text);
+          const meta = job.report.extraction.meta || {};
+          job.title = `${meta.drawingNo || '图纸'} · ${(job.drawing?.name || '分析').replace(/\.pdf$/i, '')}`;
           job.status = 'done';
           job.updatedAt = Date.now();
           postResult(job, run, rerun);
@@ -1586,7 +1640,7 @@
     return `<div class="resultblock ${v.feasible ? '' : 'is-bad'}">
       <div class="resultblock__head">
         ${svg(v.feasible ? 'check-circle' : 'alert')}
-        <div><strong>${run.kind === 'rerun' ? '重算完成' : '分析完成'} · ${duration(run.finishedAt - run.startedAt)}</strong><span>${esc(D.SAMPLE.meta.drawingNo)} · Mock 抽取 · OpenFOAM 示例</span></div>
+        <div><strong>${run.kind === 'rerun' ? '重算完成' : '分析完成'} · ${duration(run.finishedAt - run.startedAt)}</strong><span>${esc(job.report?.extraction?.meta?.drawingNo || D.SAMPLE.meta.drawingNo)} · ${esc(provenanceLabel(job))}</span></div>
       </div>
       <div class="resultblock__body">
         <div class="resverdict resverdict--${v.feasible ? 'good' : 'bad'}">${svg(v.feasible ? 'check-circle' : 'alert')}${v.label}<span>${v.feasible ? '4 / 4 项判定通过' : `${v.failures.length} 项超限`}</span></div>

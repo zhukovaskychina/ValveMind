@@ -13,12 +13,14 @@ from fastapi.staticfiles import StaticFiles
 from langgraph.types import Command
 from pydantic import ValidationError
 
+from app.agent.runs.pipeline import build_full_pipeline
 from app.agent.runs.review_graph import build_review_graph
 from app.agent.service import RunService
 from app.jobs.store import JobStore
 from app.knowledge import KnowledgeError, KnowledgeService, KnowledgeStore
 from app.knowledge.seed import seed_demo
-from app.params import AnalyzeRequest
+from app.params import AnalyzeRequest, Report
+from app.ui_schema import to_ui_report
 
 MAX_PDF_BYTES = 20 * 1024 * 1024
 MAX_KNOWLEDGE_BYTES = 20 * 1024 * 1024
@@ -29,7 +31,12 @@ KNOWLEDGE_DIR = Path(os.getenv("VALVEMIND_KNOWLEDGE_DIR", "outputs/knowledge"))
 ADMIN_TOKEN = os.getenv("VALVEMIND_ADMIN_TOKEN", "").strip()
 
 store = JobStore(DB_PATH)
-runs = RunService(store, checkpointer=None, graphs={})
+runs = RunService(
+    store,
+    checkpointer=None,
+    graphs={"full": build_full_pipeline(store, OUTPUT_DIR)},
+    output_dir=OUTPUT_DIR,
+)
 review_graph = build_review_graph(checkpointer=None)
 knowledge_store = KnowledgeStore(KNOWLEDGE_DB)
 knowledge = KnowledgeService(knowledge_store, KNOWLEDGE_DIR)
@@ -101,7 +108,10 @@ def get_result(job_id: str):
     path = Path(job.result_path)
     if not path.exists():
         raise HTTPException(status_code=409, detail="result not ready")
-    return json.loads(path.read_text(encoding="utf-8"))
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    if isinstance(raw.get("cfd"), dict) and "results" in raw["cfd"]:
+        return to_ui_report(Report.model_validate(raw), job={"id": job.id})
+    return raw
 
 
 @app.post("/api/jobs/{job_id}/runs")

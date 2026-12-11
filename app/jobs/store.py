@@ -1,11 +1,22 @@
 from __future__ import annotations
 
+import functools
 import json
 import sqlite3
+import threading
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
+
+
+def _locked(method):
+    @functools.wraps(method)
+    def wrapper(self, *args, **kwargs):
+        with self._lock:
+            return method(self, *args, **kwargs)
+
+    return wrapper
 
 
 @dataclass(frozen=True)
@@ -54,6 +65,7 @@ class JobStore:
     def __init__(self, db_path: str | Path):
         self.db_path = Path(db_path)
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.RLock()
         self._conn = sqlite3.connect(str(self.db_path), check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
         self._conn.executescript(
@@ -122,6 +134,7 @@ class JobStore:
             """
         )
 
+    @_locked
     def create(self, request_json: str, file_path: str | None) -> str:
         job_id = uuid4().hex
         now = _now()
@@ -138,10 +151,12 @@ class JobStore:
             )
         return job_id
 
+    @_locked
     def get(self, job_id: str) -> Job | None:
         row = self._conn.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
         return Job(**dict(row)) if row else None
 
+    @_locked
     def update(self, job_id: str, **fields) -> None:
         updates = {k: v for k, v in fields.items() if k in _JOB_FIELDS}
         if not updates:
@@ -154,12 +169,14 @@ class JobStore:
                 (*updates.values(), job_id),
             )
 
+    @_locked
     def list(self) -> list[Job]:
         rows = self._conn.execute(
             "SELECT * FROM jobs ORDER BY created_at DESC"
         ).fetchall()
         return [Job(**dict(row)) for row in rows]
 
+    @_locked
     def create_run(self, run_id: str, job_id: str, kind: str, params_json: str) -> None:
         now = _now()
         with self._conn:
@@ -173,10 +190,12 @@ class JobStore:
                 (run_id, job_id, kind, params_json, now, now),
             )
 
+    @_locked
     def get_run(self, run_id: str) -> dict | None:
         row = self._conn.execute("SELECT * FROM runs WHERE id = ?", (run_id,)).fetchone()
         return dict(row) if row else None
 
+    @_locked
     def update_run(self, run_id: str, **fields) -> None:
         updates = {k: v for k, v in fields.items() if k in _RUN_FIELDS}
         if not updates:
@@ -189,6 +208,7 @@ class JobStore:
                 (*updates.values(), run_id),
             )
 
+    @_locked
     def append_event(self, run_id: str, job_id: str, event: dict) -> None:
         seq = int(event.get("seq") or 0)
         if seq <= 0:
@@ -218,6 +238,7 @@ class JobStore:
                 ),
             )
 
+    @_locked
     def list_events(self, run_id: str, after: int = 0) -> list[dict]:
         rows = self._conn.execute(
             """
@@ -240,6 +261,7 @@ class JobStore:
             for row in rows
         ]
 
+    @_locked
     def list_events_for_job(self, job_id: str, after: int = 0) -> list[dict] | None:
         job = self.get(job_id)
         if job is None:
@@ -248,6 +270,7 @@ class JobStore:
             return []
         return self.list_events(job.current_run_id, after)
 
+    @_locked
     def save_review(self, job_id: str, review: dict) -> None:
         now = _now()
         with self._conn:
@@ -274,6 +297,7 @@ class JobStore:
                 ),
             )
 
+    @_locked
     def get_review(self, job_id: str) -> dict | None:
         row = self._conn.execute(
             "SELECT * FROM reviews WHERE job_id = ?", (job_id,)
@@ -288,5 +312,6 @@ class JobStore:
             "filled": json.loads(row["filled_json"] or "{}"),
         }
 
+    @_locked
     def close(self) -> None:
         self._conn.close()

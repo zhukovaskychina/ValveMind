@@ -116,7 +116,7 @@ class RunService:
         self.store.update_run(run_id, status="done", progress=100, finished_at=_now())
         if run["kind"] == "intake":
             status = "intake_ready"
-        elif run["kind"] in ("cfd", "rerun"):
+        elif run["kind"] in ("cfd", "rerun", "full"):
             status = "done"
             self.store.update(job_id, latest_success_run_id=run_id)
         else:

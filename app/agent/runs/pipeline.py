@@ -11,7 +11,26 @@ from app.agent.runs.factory import (
 )
 from app.agent.runs.intake_graph import build_intake_graph
 from app.jobs.store import JobStore
-from app.params import AnalyzeRequest
+from app.params import AnalyzeRequest, Conditions
+
+
+def _apply_params(
+    request: AnalyzeRequest, params: dict | None
+) -> AnalyzeRequest:
+    if not params:
+        return request
+    conditions = request.conditions.model_copy(
+        update={key: value for key, value in params.items() if key in Conditions.model_fields}
+    )
+    valve_updates = {
+        key: params[key] for key in ("dn", "pn", "opening_pct") if key in params
+    }
+    drawing = request.drawing_data
+    if valve_updates:
+        drawing = drawing.model_copy(
+            update={"valve": drawing.valve.model_copy(update=valve_updates)}
+        )
+    return request.model_copy(update={"conditions": conditions, "drawing_data": drawing})
 
 
 class PipelineGraph:
@@ -27,6 +46,7 @@ class PipelineGraph:
         if request is None:
             request = json.loads(job.request_json)
         request = AnalyzeRequest.model_validate(request)
+        request = _apply_params(request, state.get("params"))
         pdf_path = state.get("pdf_path") or (job.file_path if job else None)
         if not pdf_path:
             raise ValueError(f"job {job_id} has no drawing pdf")
