@@ -39,11 +39,11 @@ runs = RunService(
     graphs={"full": build_full_pipeline(store, OUTPUT_DIR)},
     output_dir=OUTPUT_DIR,
 )
-review_graph = build_review_graph(checkpointer=None)
 knowledge_store = KnowledgeStore(KNOWLEDGE_DB)
 knowledge = KnowledgeService(knowledge_store, KNOWLEDGE_DIR)
 if os.getenv("VALVEMIND_SEED_KNOWLEDGE", "1").strip().lower() not in {"0", "false", "no"}:
     seed_demo(knowledge_store)
+review_graph = build_review_graph(checkpointer=None, knowledge=knowledge)
 app = FastAPI(title="ValveMind")
 
 

@@ -17,20 +17,66 @@ class ReviewState(TypedDict, total=False):
     payload: dict
 
 
-def build_review_graph(checkpointer):
+_REF_QUERIES = {
+    "heat": "WCB 热处理 正火 回火",
+    "ndt": "无损检测 NDT RT 抽检比例",
+    "ra": "密封面 粗糙度 Ra",
+}
+
+
+def _ref_kind(item: dict) -> str | None:
+    key = str(item.get("key", ""))
+    if key in _REF_QUERIES:
+        return key
+    label = str(item.get("label", ""))
+    if "热处理" in label:
+        return "heat"
+    if "NDT" in label.upper() or "无损" in label:
+        return "ndt"
+    if "粗糙度" in label:
+        return "ra"
+    return None
+
+
+def _knowledge_refs(item: dict, knowledge) -> list[dict]:
+    kind = _ref_kind(item)
+    if knowledge is None or kind is None:
+        return []
+    try:
+        hits = knowledge.search(_REF_QUERIES[kind], k=3, public_only=True) or []
+    except Exception:
+        return []
+    return [
+        {
+            "standard": hit.get("standard", ""),
+            "clause": hit.get("clause", ""),
+            "version": hit.get("version", ""),
+            "title": hit.get("title", ""),
+            "excerpt": hit.get("excerpt") or hit.get("text", ""),
+        }
+        for hit in hits
+    ]
+
+
+def build_review_graph(checkpointer, knowledge=None):
     if checkpointer is None:
         checkpointer = InMemorySaver()
 
     graph = StateGraph(ReviewState)
 
     def review(state: dict) -> dict:
+        missing = []
+        for item in state.get("missing", []):
+            item = dict(item)
+            item["knowledge_refs"] = _knowledge_refs(item, knowledge)
+            missing.append(item)
         answer = interrupt(
             {
-                "missing": state.get("missing", []),
+                "missing": missing,
                 "route": state.get("route", []),
             }
         )
-        return {"payload": answer}
+        return {"payload": answer, "missing": missing}
 
     def apply_review(state: dict) -> dict:
         payload = state.get("payload") or {}
