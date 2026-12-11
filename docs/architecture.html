@@ -1,0 +1,287 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ValveMind 架构总览</title>
+<style>
+  html, body { margin: 0; background: #eef1f7; }
+  body { font-family: "Segoe UI", "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", sans-serif; }
+  .wrap { max-width: 1560px; margin: 0 auto; padding: 22px; }
+  svg { width: 100%; height: auto; display: block; border-radius: 18px; background: #fbfcfe;
+        box-shadow: 0 10px 36px rgba(15, 23, 42, .10); }
+  .title { font-size: 27px; font-weight: 700; fill: #0f172a; letter-spacing: .5px; }
+  .subtitle { font-size: 13.5px; fill: #475569; }
+  .band-label { font-size: 16px; font-weight: 700; }
+  .card-title { font-size: 14px; font-weight: 700; }
+  .body { font-size: 11.5px; fill: #334155; }
+  .small { font-size: 10.5px; fill: #475569; }
+  .col-head { font-size: 11.5px; font-weight: 700; fill: #0f766e; }
+  .arrow-label { font-size: 10.5px; fill: #64748b; paint-order: stroke; stroke: #fbfcfe; stroke-width: 3px; }
+  .legend { font-size: 11.5px; fill: #475569; }
+</style>
+</head>
+<body>
+<div class="wrap">
+<svg viewBox="0 0 1500 1040" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="ValveMind 架构图">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0,0 L10,5 L0,10 z" fill="#64748b"/>
+    </marker>
+  </defs>
+
+  <!-- Header -->
+  <text class="title" x="40" y="48">ValveMind 架构总览</text>
+  <text class="subtitle" x="40" y="76">运行时：LangGraph Agent + 确定性工艺 / CFD 引擎（app/）　｜　离线：合成数据 → Qwen3-VL LoRA 训练与评测（valvemind/ + scripts/）</text>
+  <line x1="1180" y1="44" x2="1224" y2="44" stroke="#64748b" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <text class="legend" x="1232" y="48">主链路</text>
+  <line x1="1180" y1="68" x2="1224" y2="68" stroke="#64748b" stroke-width="1.6" stroke-dasharray="5 4" marker-end="url(#arrow)"/>
+  <text class="legend" x="1232" y="72">异步 / 规划中</text>
+
+  <!-- ================= Band A : runtime ================= -->
+  <rect x="28" y="96" width="1444" height="536" rx="16" fill="#f5f7ff" stroke="#c7d2fe"/>
+  <text class="band-label" x="52" y="124" fill="#3730a3">运行时 · 阀门图纸分析 Agent（app/）</text>
+
+  <!-- Row 1 -->
+  <!-- UI -->
+  <g>
+    <rect x="48" y="146" width="224" height="100" rx="12" fill="#ffffff" stroke="#bfdbfe"/>
+    <rect x="48" y="160" width="4" height="72" rx="2" fill="#2563eb"/>
+    <text class="card-title" x="66" y="172" fill="#1d4ed8">浏览器 · chat-first UI</text>
+    <text class="body" x="66" y="196">app/web · 对话即主界面</text>
+    <text class="body" x="66" y="216">报告画布 / 工艺确认</text>
+    <text class="body" x="66" y="236">事件轮询（SSE 兜底）</text>
+  </g>
+  <!-- API -->
+  <g>
+    <rect x="292" y="146" width="224" height="100" rx="12" fill="#ffffff" stroke="#bfdbfe"/>
+    <rect x="292" y="160" width="4" height="72" rx="2" fill="#2563eb"/>
+    <text class="card-title" x="310" y="172" fill="#1d4ed8">FastAPI 服务</text>
+    <text class="body" x="310" y="196">app/server.py</text>
+    <text class="body" x="310" y="216">Jobs / Runs / Events(SSE)</text>
+    <text class="body" x="310" y="236">知识库 API · 静态前端挂载</text>
+  </g>
+  <!-- Orchestrator -->
+  <g>
+    <rect x="536" y="146" width="284" height="100" rx="12" fill="#ffffff" stroke="#c7d2fe"/>
+    <rect x="536" y="160" width="4" height="72" rx="2" fill="#4f46e5"/>
+    <text class="card-title" x="554" y="172" fill="#4338ca">LangGraph 编排</text>
+    <text class="body" x="554" y="196">ConversationGraph：规则 + LLM 意图路由</text>
+    <text class="body" x="554" y="216">RunService：单 worker · SQLite checkpoint</text>
+    <text class="body" x="554" y="236">L1 引导式：一问一意图，最多入队一次</text>
+  </g>
+  <!-- Graphs -->
+  <g>
+    <rect x="844" y="146" width="300" height="100" rx="12" fill="#ffffff" stroke="#bae6fd"/>
+    <rect x="844" y="160" width="4" height="72" rx="2" fill="#0284c7"/>
+    <text class="card-title" x="862" y="172" fill="#0369a1">任务图（长任务）</text>
+    <text class="body" x="862" y="196">Intake: convert→extract→checks→process</text>
+    <text class="body" x="862" y="216">Cfd: geometry→mesh→case→solve→post</text>
+    <text class="body" x="862" y="236">RunState + 事件流</text>
+  </g>
+  <!-- Review -->
+  <g>
+    <rect x="1160" y="146" width="292" height="100" rx="12" fill="#ffffff" stroke="#e9d5ff"/>
+    <rect x="1160" y="160" width="4" height="72" rx="2" fill="#9333ea"/>
+    <text class="card-title" x="1178" y="172" fill="#7e22ce">ReviewGraph 工艺复核</text>
+    <text class="body" x="1178" y="196">interrupt / resume</text>
+    <text class="body" x="1178" y="216">缺失项人工确认（独立 thread）</text>
+    <text class="body" x="1178" y="236">确认结果回写 process，不阻塞 CFD</text>
+  </g>
+
+  <!-- Row 1 arrows -->
+  <line x1="272" y1="196" x2="292" y2="196" stroke="#64748b" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <line x1="516" y1="196" x2="536" y2="196" stroke="#64748b" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <line x1="820" y1="196" x2="844" y2="196" stroke="#64748b" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <line x1="1144" y1="196" x2="1160" y2="196" stroke="#64748b" stroke-width="1.6" marker-end="url(#arrow)"/>
+
+  <!-- Row 2 : LLM -->
+  <g>
+    <rect x="48" y="286" width="468" height="166" rx="12" fill="#ffffff" stroke="#ddd6fe"/>
+    <rect x="48" y="300" width="4" height="138" rx="2" fill="#7c3aed"/>
+    <text class="card-title" x="66" y="312" fill="#6d28d9">LLM 解释层 · app/llm/</text>
+    <text class="body" x="66" y="338">OpenAI 兼容客户端（外部 API）：只做路由、参数抽取与解释</text>
+    <text class="body" x="66" y="362">只接收结构化结果卡 / 工艺 / 检查摘要，不接收 PDF 或图片</text>
+    <text class="body" x="66" y="386">数字必须能在结果卡中找到（grounding），否则回退确定性模板</text>
+    <text class="body" x="66" y="410">无 Key 时整条链路仍可用</text>
+  </g>
+
+  <!-- Row 2 : Engine -->
+  <g>
+    <rect x="536" y="286" width="604" height="166" rx="12" fill="#f0fdfa" stroke="#99f6e4"/>
+    <rect x="536" y="300" width="4" height="138" rx="2" fill="#0f766e"/>
+    <text class="card-title" x="554" y="312" fill="#0f766e">确定性引擎 · app/engine/（纯函数 · 可单测）</text>
+    <line x1="836" y1="326" x2="836" y2="438" stroke="#ccfbf1" stroke-width="1.4"/>
+    <text class="col-head" x="554" y="338">图纸与工艺</text>
+    <text class="body" x="554" y="360">PDF→PNG　·　Mock / VL 抽取器</text>
+    <text class="body" x="554" y="380">完整性检查 app/checks.py</text>
+    <text class="body" x="554" y="400">ASTM/ASME 归一化 + YAML 工艺规则</text>
+    <text class="body" x="554" y="420">缺失项清单 → ReviewGraph</text>
+    <text class="col-head" x="854" y="338">CFD 2D 中截面（闸阀）</text>
+    <text class="body" x="854" y="360">图纸剖面轮廓 → 失败回退参数化模板</text>
+    <text class="body" x="854" y="380">gmsh 网格 → OpenFOAM case</text>
+    <text class="body" x="854" y="400">simpleFoam + kOmegaSST</text>
+    <text class="body" x="854" y="420">ΔP / Kv / σ → 速度、压力、残差标准图</text>
+  </g>
+
+  <!-- Row 2 : OpenFOAM -->
+  <g>
+    <rect x="1160" y="286" width="292" height="166" rx="12" fill="#ffffff" stroke="#cbd5e1"/>
+    <rect x="1160" y="300" width="4" height="138" rx="2" fill="#334155"/>
+    <text class="card-title" x="1178" y="312" fill="#1e293b">OpenFOAM 2312 · Docker</text>
+    <text class="body" x="1178" y="338">每次真实求解，不查表</text>
+    <text class="body" x="1178" y="360">开度 &lt; 100%：加跑 100% 参考 case</text>
+    <text class="body" x="1178" y="382">参考失败不阻断用户结论</text>
+    <text class="body" x="1178" y="404">未收敛 → verdict = inconclusive</text>
+  </g>
+
+  <!-- Row 2 arrows -->
+  <line x1="678" y1="246" x2="678" y2="286" stroke="#64748b" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <line x1="990" y1="246" x2="990" y2="286" stroke="#64748b" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <line x1="1140" y1="369" x2="1160" y2="369" stroke="#64748b" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <line x1="560" y1="246" x2="470" y2="286" stroke="#64748b" stroke-width="1.6" stroke-dasharray="5 4" marker-end="url(#arrow)"/>
+  <text class="arrow-label" x="470" y="266">调用</text>
+
+  <!-- Row 3 : Knowledge -->
+  <g>
+    <rect x="48" y="492" width="468" height="124" rx="12" fill="#ffffff" stroke="#fbcfe8"/>
+    <rect x="48" y="506" width="4" height="96" rx="2" fill="#be185d"/>
+    <text class="card-title" x="66" y="518" fill="#9d174d">知识库 RAG · app/knowledge/</text>
+    <text class="body" x="66" y="544">PDF / TXT / MD 入库 → 按条款切分 → SQLite FTS5</text>
+    <text class="body" x="66" y="566">检索按条款与元数据过滤；公开检索默认排除 internal</text>
+    <text class="body" x="66" y="588">引用校验：标准号 / 条款必须在命中片段内，否则答“未收录”</text>
+  </g>
+
+  <!-- Row 3 : Storage -->
+  <g>
+    <rect x="536" y="492" width="604" height="124" rx="12" fill="#ffffff" stroke="#fde68a"/>
+    <rect x="536" y="506" width="4" height="96" rx="2" fill="#b45309"/>
+    <text class="card-title" x="554" y="518" fill="#92400e">持久化与产物</text>
+    <text class="body" x="554" y="544">outputs/jobs/&lt;job_id&gt;/：report.json · ui_report.json · 图 · 日志</text>
+    <text class="body" x="554" y="566">outputs/jobs.db：jobs / runs / events / reviews　｜　outputs/knowledge.db</text>
+    <text class="body" x="554" y="588">管理令牌 VALVEMIND_ADMIN_TOKEN；外发演示仅合成样例</text>
+  </g>
+
+  <!-- Row 3 : Boundary -->
+  <g>
+    <rect x="1160" y="492" width="292" height="124" rx="12" fill="#ffffff" stroke="#e2e8f0"/>
+    <rect x="1160" y="506" width="4" height="96" rx="2" fill="#64748b"/>
+    <text class="card-title" x="1178" y="518" fill="#334155">关键边界</text>
+    <text class="small" x="1178" y="542">· LLM 不看 PDF / 图片</text>
+    <text class="small" x="1178" y="562">· RAG 只解释引用，不改 verdict</text>
+    <text class="small" x="1178" y="582">· CFD 仅闸阀 2D 水介质</text>
+    <text class="small" x="1178" y="602">· σ 仅诊断，不计入判定</text>
+  </g>
+
+  <!-- Row 3 arrows -->
+  <line x1="300" y1="452" x2="300" y2="492" stroke="#64748b" stroke-width="1.6" stroke-dasharray="5 4" marker-end="url(#arrow)"/>
+  <text class="arrow-label" x="308" y="476">RAG</text>
+  <line x1="838" y1="452" x2="838" y2="492" stroke="#64748b" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <text class="arrow-label" x="846" y="476">产物写入</text>
+
+  <!-- ================= Band B : offline training ================= -->
+  <rect x="28" y="660" width="1444" height="352" rx="16" fill="#f4fdf6" stroke="#bbf7d0"/>
+  <text class="band-label" x="52" y="688" fill="#15803d">离线 · VLM LoRA 训练与评测（valvemind/ + scripts/ + configs/）</text>
+
+  <!-- Row B1 -->
+  <!-- Generator -->
+  <g>
+    <rect x="48" y="706" width="240" height="118" rx="12" fill="#ffffff" stroke="#bbf7d0"/>
+    <rect x="48" y="720" width="4" height="90" rx="2" fill="#15803d"/>
+    <text class="card-title" x="66" y="732" fill="#15803d">合成图纸生成器</text>
+    <text class="body" x="66" y="758">valvemind/generator.py</text>
+    <text class="body" x="66" y="780">Pillow 参数化闸阀装配图</text>
+    <text class="body" x="66" y="802">自带 GT JSON：BOM / 尺寸</text>
+  </g>
+  <!-- Dataset -->
+  <g>
+    <rect x="308" y="706" width="250" height="118" rx="12" fill="#ffffff" stroke="#bbf7d0"/>
+    <rect x="308" y="720" width="4" height="90" rx="2" fill="#059669"/>
+    <text class="card-title" x="326" y="732" fill="#047857">data/v1 · 1,250 张</text>
+    <text class="body" x="326" y="758">train 1000 / dev 100</text>
+    <text class="body" x="326" y="780">test 100 / hard-test 50</text>
+    <text class="body" x="326" y="802">模板隔离 + manifest SHA256</text>
+  </g>
+  <!-- SFT -->
+  <g>
+    <rect x="578" y="706" width="232" height="118" rx="12" fill="#ffffff" stroke="#bbf7d0"/>
+    <rect x="578" y="720" width="4" height="90" rx="2" fill="#059669"/>
+    <text class="card-title" x="596" y="732" fill="#047857">SFT 数据集</text>
+    <text class="body" x="596" y="758">valvemind/sft_data.py</text>
+    <text class="body" x="596" y="780">build_sft_dataset.py</text>
+    <text class="body" x="596" y="802">train-sft.jsonl / mini-*</text>
+  </g>
+  <!-- Train -->
+  <g>
+    <rect x="830" y="706" width="282" height="118" rx="12" fill="#ffffff" stroke="#86efac"/>
+    <rect x="830" y="720" width="4" height="90" rx="2" fill="#16a34a"/>
+    <text class="card-title" x="848" y="732" fill="#15803d">ms-swift LoRA SFT</text>
+    <text class="body" x="848" y="758">Qwen3-VL-4B-Instruct · 视觉冻结</text>
+    <text class="body" x="848" y="780">r=32 · α=64 · lr=1e-4 · bf16</text>
+    <text class="body" x="848" y="802">AutoDL 4090D · 2 epoch</text>
+  </g>
+  <!-- Adapter -->
+  <g>
+    <rect x="1132" y="706" width="320" height="118" rx="12" fill="#ffffff" stroke="#86efac"/>
+    <rect x="1132" y="720" width="4" height="90" rx="2" fill="#16a34a"/>
+    <text class="card-title" x="1150" y="732" fill="#15803d">LoRA 适配器 · 发布</text>
+    <text class="body" x="1150" y="758">outputs/lora-adapter + training_meta</text>
+    <text class="body" x="1150" y="780">deployment=false（验收前不交付）</text>
+    <text class="body" x="1150" y="802">HF：模型卡 / 数据集卡 / 适配器仓库</text>
+  </g>
+
+  <!-- Row B1 arrows -->
+  <line x1="288" y1="765" x2="308" y2="765" stroke="#64748b" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <line x1="558" y1="765" x2="578" y2="765" stroke="#64748b" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <line x1="810" y1="765" x2="830" y2="765" stroke="#64748b" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <line x1="1112" y1="765" x2="1132" y2="765" stroke="#64748b" stroke-width="1.6" marker-end="url(#arrow)"/>
+
+  <!-- Row B2 -->
+  <!-- Eval -->
+  <g>
+    <rect x="48" y="846" width="440" height="142" rx="12" fill="#ffffff" stroke="#fed7aa"/>
+    <rect x="48" y="860" width="4" height="114" rx="2" fill="#c2410c"/>
+    <text class="card-title" x="66" y="872" fill="#9a3412">评测 · scripts/eval.py + metrics.py</text>
+    <text class="body" x="66" y="898">基座 vs LoRA：JSON 合法率 · 字段准确率 · BOM P/R/F1</text>
+    <text class="body" x="66" y="920">尺寸 1mm 命中 · 幻觉率 · 平均延迟</text>
+    <text class="body" x="66" y="942">predictions.jsonl 保留逐题原始输出</text>
+  </g>
+  <!-- Real eval -->
+  <g>
+    <rect x="508" y="846" width="300" height="142" rx="12" fill="#ffffff" stroke="#fecaca"/>
+    <rect x="508" y="860" width="4" height="114" rx="2" fill="#b91c1c"/>
+    <text class="card-title" x="526" y="872" fill="#991b1b">真实图纸对照集</text>
+    <text class="body" x="526" y="898">data/real-eval/v1 · 78 页</text>
+    <text class="body" x="526" y="920">YINKE + Fevisa，全部人工标注</text>
+    <text class="body" x="526" y="942">只评测，不训练、不上传</text>
+  </g>
+  <!-- Deploy -->
+  <g>
+    <rect x="828" y="846" width="284" height="142" rx="12" fill="#ffffff" stroke="#cbd5e1"/>
+    <rect x="828" y="860" width="4" height="114" rx="2" fill="#475569"/>
+    <text class="card-title" x="846" y="872" fill="#334155">交付路径（规划）</text>
+    <text class="body" x="846" y="898">vLLM OpenAI 兼容接口</text>
+    <text class="body" x="846" y="920">→ Go Gin /v1/drawing/chat 代理</text>
+    <text class="body" x="846" y="942">→ 业务调用</text>
+  </g>
+  <!-- Feedback -->
+  <g>
+    <rect x="1132" y="846" width="320" height="142" rx="12" fill="#ffffff" stroke="#ddd6fe"/>
+    <rect x="1132" y="860" width="4" height="114" rx="2" fill="#7c3aed"/>
+    <text class="card-title" x="1150" y="872" fill="#6d28d9">回接运行时（v1.1）</text>
+    <text class="body" x="1150" y="898">VLExtractor 指向 LoRA / VLM 服务</text>
+    <text class="body" x="1150" y="920">替换 MockExtractor，其余编排不变</text>
+    <text class="body" x="1150" y="942">模型只抽取：规则与 verdict 不变</text>
+  </g>
+
+  <!-- Row B2 arrows -->
+  <line x1="508" y1="917" x2="488" y2="917" stroke="#64748b" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <line x1="1292" y1="824" x2="1000" y2="846" stroke="#64748b" stroke-width="1.6" stroke-dasharray="5 4" marker-end="url(#arrow)"/>
+  <text class="arrow-label" x="1080" y="830">导出 / 部署</text>
+
+  <!-- Footer -->
+  <text class="small" x="40" y="1028">依据仓库当前 main 分支代码绘制 · 2026-12-11</text>
+</svg>
+</div>
+</body>
+</html>

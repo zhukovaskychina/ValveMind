@@ -21,6 +21,16 @@
 - **评测**：基座 vs LoRA，报 JSON 合法率、字段准确率、BOM P/R/F1、尺寸命中、幻觉率、延迟；合成清晰图与 hard-test 分开报。
 - **面试**：3 分钟演示“上传图纸 → 抽取 JSON → 规则校验 → BOM/问答”，主动讲失败案例和真实数据计划。
 
+## 准备状态（2026-12-10，GPU 未开机）
+
+- 已完成：`valvemind/schema.py`、`prompts.py`、`metrics.py`、`eval_data.py`、`sft_data.py`、`model.py`；`scripts/eval.py`、`build_real_eval_dataset.py`、`build_sft_dataset.py`、`inspect_model.py`、`write_train_meta.py`、`run_train.sh`；`configs/ms_swift_lora*.yaml`。
+- 真实评测集：`data/real-eval/v1/eval.jsonl` 78 行（10 YINKE + 68 Fevisa），已通过 `DrawingGT` 校验；`scripts.eval --dry-run` 已校验 78 行。
+- 合成数据：`data/v1/` 已生成 1,250 张（train 1000 / dev 100 / test 100 / hard-test 50），`validate_dataset` 返回 `errors=0`；`train-sft.jsonl`、`dev-sft.jsonl`、`mini-*.jsonl` 已生成。
+- 本机测试：VLM 相关 28 passed（`test_schema/metrics/eval_data/build_sft_dataset/generator/dataset/demo_sample`）；全仓 `pytest -q` 91 passed（含并行 CFD 测试）。
+- 尚未完成：Task 6–7 GPU 冒烟/正式训练；Task 8 正式评测。
+- GPU 会话按 `docs/plans/2026-12-10-gpu-session-runbook.md` 执行；当前不启动 GPU。
+- 实现口径：`DrawingGT` 顶层字段放宽为可选，以兼容真实图缺失图号/日期；`ValveSpec` 仍 `extra="forbid"`，并支持 `plug`、`WAFER`、`dn_range`、`pressure_class`。
+
 ## Global Constraints
 
 - **不从零训练。** 基座固定为 `Qwen/Qwen3-VL-4B-Instruct`，只训练 LoRA 适配器；视觉编码器冻结。
@@ -99,12 +109,12 @@ D:\workspaces\ValveMind\
       train.jsonl
       dev.jsonl
       test.jsonl
-      hard-test.jsonl
+      hard_test.jsonl
       manifest.json
     real-eval/
       v1/
         raw/             # 厂商 PDF，gitignored
-        pages/           # 200 DPI PNG，gitignored
+        pages/           # 150 DPI PNG，gitignored
         manifest.csv     # URL/日期/SHA256/license_note
         labels.jsonl     # 人工标注子集
   outputs/               # gitignored：适配器、评测、日志
@@ -279,7 +289,7 @@ def test_schema_accepts_valid_gt():
 
 def test_schema_rejects_unknown_valve_type():
     data = valid_gt()
-    data["valve"]["type"] = "plug"
+    data["valve"]["type"] = "needle"
     with pytest.raises(ValidationError):
         DrawingGT.model_validate(data)
 
@@ -777,9 +787,12 @@ Expected: SKIPPED（本地无 GPU）。
 - [ ] **Step 4: 在 GPU 上跑基座 20 张**
 
 ```bash
-export VALVE_VLM_GPU_TEST=1
-pytest tests/test_model_smoke.py -v
-python -m scripts.eval --data /root/autodl-tmp/valvemind/data/test.jsonl --base Qwen/Qwen3-VL-4B-Instruct --out /root/autodl-tmp/valvemind/outputs/eval-base --limit 20
+python -m scripts.eval \
+  --data /root/autodl-tmp/valvemind/data/v1/test.jsonl \
+  --root /root/autodl-tmp/valvemind \
+  --base Qwen/Qwen3-VL-4B-Instruct \
+  --out /root/autodl-tmp/valvemind/outputs/eval-base \
+  --limit 20
 ```
 
 Expected: `summary.json` 中 `json_valid` 有数值（基座可能较低）；`predictions.jsonl` 有 20 行原始输出。
@@ -992,13 +1005,14 @@ git commit -m "feat(valvemind): train and export valve LoRA adapter"
 
 **Interfaces:**
 - Consumes: Task 5 的 `eval.py`；Task 7 的适配器。
-- Produces: `outputs/eval/base-summary.json`、`outputs/eval/lora-summary.json`、`outputs/eval-real/summary.json`、`outputs/eval/predictions.jsonl`、`docs/eval-report.md`。
+- Produces: `outputs/eval-base/summary.json`、`outputs/eval-lora/summary.json`、`outputs/eval-hard-base/summary.json`、`outputs/eval-hard-lora/summary.json`、`outputs/eval-real-base/summary.json`、`outputs/eval-real-lora/summary.json`、各自的 `predictions.jsonl`、`docs/eval-report.md`。
 
 - [ ] **Step 1: 跑基座**
 
 ```bash
 python -m scripts.eval \
-  --data /root/autodl-tmp/valvemind/data/test.jsonl \
+  --data /root/autodl-tmp/valvemind/data/v1/test.jsonl \
+  --root /root/autodl-tmp/valvemind \
   --base Qwen/Qwen3-VL-4B-Instruct \
   --out /root/autodl-tmp/valvemind/outputs/eval-base
 ```
@@ -1007,7 +1021,8 @@ python -m scripts.eval \
 
 ```bash
 python -m scripts.eval \
-  --data /root/autodl-tmp/valvemind/data/test.jsonl \
+  --data /root/autodl-tmp/valvemind/data/v1/test.jsonl \
+  --root /root/autodl-tmp/valvemind \
   --base Qwen/Qwen3-VL-4B-Instruct \
   --adapter /root/autodl-tmp/valvemind/outputs/lora-adapter \
   --out /root/autodl-tmp/valvemind/outputs/eval-lora
@@ -1017,10 +1032,16 @@ python -m scripts.eval \
 
 ```bash
 python -m scripts.eval \
-  --data /root/autodl-tmp/valvemind/data/hard-test.jsonl \
+  --data /root/autodl-tmp/valvemind/data/v1/hard_test.jsonl \
+  --root /root/autodl-tmp/valvemind \
+  --base Qwen/Qwen3-VL-4B-Instruct \
+  --out /root/autodl-tmp/valvemind/outputs/eval-hard-base
+python -m scripts.eval \
+  --data /root/autodl-tmp/valvemind/data/v1/hard_test.jsonl \
+  --root /root/autodl-tmp/valvemind \
   --base Qwen/Qwen3-VL-4B-Instruct \
   --adapter /root/autodl-tmp/valvemind/outputs/lora-adapter \
-  --out /root/autodl-tmp/valvemind/outputs/eval-hard
+  --out /root/autodl-tmp/valvemind/outputs/eval-hard-lora
 ```
 
 - [ ] **Step 4: 跑真实图纸对照集（有则跑，无则记录未做）**
@@ -1029,13 +1050,19 @@ python -m scripts.eval \
 
 ```bash
 python -m scripts.eval \
-  --data /root/autodl-tmp/valvemind/data/real-eval/labels.jsonl \
+  --data /root/autodl-tmp/valvemind/data/real-eval/v1/eval.jsonl \
+  --root /root/autodl-tmp/valvemind \
+  --base Qwen/Qwen3-VL-4B-Instruct \
+  --out /root/autodl-tmp/valvemind/outputs/eval-real-base
+python -m scripts.eval \
+  --data /root/autodl-tmp/valvemind/data/real-eval/v1/eval.jsonl \
+  --root /root/autodl-tmp/valvemind \
   --base Qwen/Qwen3-VL-4B-Instruct \
   --adapter /root/autodl-tmp/valvemind/outputs/lora-adapter \
-  --out /root/autodl-tmp/valvemind/outputs/eval-real
+  --out /root/autodl-tmp/valvemind/outputs/eval-real-lora
 ```
 
-真实集只报 20–30 页人工标注子集的字段准确率、BOM 行数误差、BOM 前 3 条 P/R；其余页做定性检查。
+真实集 78 页均有人工标注（10 YINKE + 68 Fevisa）；BOM 只标了前 3 行，`bom_scope=first3` 限定只比较预测前 3 行。报告字段准确率、BOM 行数误差、BOM 前 3 条 P/R，并附定性失败案例。
 
 - [ ] **Step 5: 写报告**
 

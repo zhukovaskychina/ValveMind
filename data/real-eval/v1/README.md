@@ -15,6 +15,7 @@
     - Fevisa 68 份：闸阀 14、截止阀 12、止回阀 11、球阀 31；覆盖 Class 150/300/600/800/900/1500/2500，记录 `dn_range`（如 `2-24 in`、`1/2-2 in (DN15-DN50)`）
     - Fevisa 图纸无图号，`drawing_no` 留空并标 `drawing_no_visible=false`；78 页已全部标注，无待标页面
   - `fevisa_annotations.jsonl`：后 48 份 Fevisa 的标注记录，由 `scripts/make_real_eval_labels.py` 读取并合并进 `labels.jsonl`
+  - `eval.jsonl`：78 行评测输入（`id`/`image`/`gt`/`bom_scope`），由 `scripts/build_real_eval_dataset.py` 从 `labels.jsonl` 生成，供 `scripts/eval.py` 直接读取
 
 重新生成清单：
 
