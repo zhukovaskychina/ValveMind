@@ -34,6 +34,20 @@ def test_answer_without_citation_is_not_grounded_when_hits_exist():
     assert validate_citations("WCB 需要热处理。", [hit()]) is False
 
 
+def test_rule_hit_can_be_cited_by_rule_code():
+    rule = {
+        "standard": "演示工艺规则 R-07",
+        "clause": "R-07",
+        "version": "v1",
+        "title": "热处理",
+        "excerpt": "WCB 正火 + 回火。",
+        "kind": "rule",
+        "doc_id": "rule-r07",
+    }
+    assert validate_citations("按 R-07 执行正火 + 回火。", [rule]) is True
+    assert validate_citations("按 R-08 执行。", [rule]) is False
+
+
 def test_context_contains_citation_metadata():
     text = build_knowledge_context([hit()])
     assert "GB/T 12234-2019" in text and "§5.3" in text and "2019" in text

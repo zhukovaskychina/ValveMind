@@ -75,6 +75,13 @@ export function createApi(fetchImpl = (...args) => fetch(...args)) {
         body: JSON.stringify({ query, k, filters, public_only: publicOnly }),
       });
     },
+    answerKnowledge(query, { k = 6, filters = {}, publicOnly = true, token = '' } = {}) {
+      return request('/api/knowledge/answer', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...authHeaders(token) },
+        body: JSON.stringify({ query, k, filters, public_only: publicOnly }),
+      });
+    },
     ingestKnowledge(file, meta, token = '') {
       const form = new FormData();
       form.append('file', file);

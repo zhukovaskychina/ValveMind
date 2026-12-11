@@ -13,12 +13,14 @@ from fastapi.staticfiles import StaticFiles
 from langgraph.types import Command
 from pydantic import ValidationError
 
+from app.agent.knowledge_rag import answer_question
 from app.agent.runs.pipeline import build_full_pipeline
 from app.agent.runs.review_graph import build_review_graph
 from app.agent.service import RunService
 from app.jobs.store import JobStore
 from app.knowledge import KnowledgeError, KnowledgeService, KnowledgeStore
 from app.knowledge.seed import seed_demo
+from app.llm.client import build_client_from_env
 from app.params import AnalyzeRequest, Report
 from app.ui_schema import to_ui_report
 
@@ -268,6 +270,34 @@ def search_knowledge(
     if not isinstance(filters, dict):
         raise HTTPException(status_code=422, detail="filters must be an object")
     return {"query": query, "hits": knowledge.search(query, filters=filters, k=k, public_only=public_only)}
+
+
+@app.post("/api/knowledge/answer")
+def answer_knowledge(
+    payload: dict = Body(...),
+    x_admin_token: str | None = Header(default=None, alias="X-Admin-Token"),
+) -> dict:
+    query = str(payload.get("query", "")).strip()
+    if not query:
+        raise HTTPException(status_code=422, detail="query is required")
+    try:
+        k = int(payload.get("k", 6))
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail="k must be an integer") from exc
+    public_only = bool(payload.get("public_only", True))
+    if not public_only:
+        _require_admin(x_admin_token)
+    filters = payload.get("filters") or {}
+    if not isinstance(filters, dict):
+        raise HTTPException(status_code=422, detail="filters must be an object")
+    return answer_question(
+        knowledge.search,
+        query,
+        k=k,
+        filters=filters,
+        public_only=public_only,
+        client=build_client_from_env(),
+    )
 
 
 @app.post("/api/knowledge/ingest", status_code=201)

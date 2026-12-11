@@ -1997,6 +1997,61 @@
     };
   }
 
+  function knowledgeNoHit(job, text) {
+    addAssistant(job, `知识库未收录与“${esc(text.trim())}”直接匹配的条款。我不会补写条款号或标准原文。可以换一个关键词，或先把授权规范入库再检索。`, [
+      quickBlock([
+        { label: '打开知识库', act: 'open-knowledge', primary: true, icon: 'doc' },
+        { label: '看相似案例', q: '有没有类似的 DN150 案例？' }
+      ])
+    ]);
+    renderChat();
+  }
+
+  function knowledgeHitHTML(hits) {
+    const ids = registerKnowledgeHits(hits);
+    const rows = hits.map(hit => {
+      const id = hit.id || `${hit.doc_id}:${hit.chunk_id}`;
+      const label = hit.kind === 'rule'
+        ? String(hit.doc_id).replace(/^rule-r?/i, 'R-').toUpperCase()
+        : `${hit.standard} §${hit.clause}`;
+      return `<button type="button" class="kbhit" data-cite="${esc(id)}">
+        <span class="kbhit__label">${esc(label)}</span>
+        <span class="kbhit__meta">${esc(hit.title)} · ${esc(hit.version)} · 生效 ${esc(hit.effective_date)}</span>
+        <span class="kbhit__text">${esc(hit.excerpt || hit.text || '')}</span>
+      </button>`;
+    }).join('');
+    return { ids, rows };
+  }
+
+  function knowledgeBlocks(extraNote) {
+    return [
+      { type: 'note', text: `${extraNote || ''}检索结果只做解释和引用，不改变工艺路线或 CFD 判定；条款是否适用于当前图纸仍由工艺工程师确认。` },
+      quickBlock([
+        { label: '确认工艺', act: 'confirm-process', primary: true, icon: 'check' },
+        { label: '找相似案例', q: '有没有类似的 DN150 案例？' },
+        { label: '打开知识库', act: 'open-knowledge' }
+      ])
+    ];
+  }
+
+  function renderKnowledgeAnswer(job, result) {
+    const hits = result.hits || [];
+    const { ids, rows } = knowledgeHitHTML(hits);
+    const warning = result.grounded === false
+      ? '<br><strong>回答未通过引用校验，以下是知识库原始命中条款。</strong>'
+      : '';
+    addAssistant(job, `${esc(result.answer || '').replace(/\n/g, '<br>')}${warning}${sourceBar(ids)}<div class="kbhits">${rows}</div>`,
+      knowledgeBlocks(''));
+    renderChat();
+  }
+
+  function renderKnowledgeHits(job, hits) {
+    const { ids, rows } = knowledgeHitHTML(hits);
+    addAssistant(job, `我在知识库里检索到 ${hits.length} 条相关条款，按相关度排序。${sourceBar(ids)}<div class="kbhits">${rows}</div>`,
+      knowledgeBlocks(''));
+    renderChat();
+  }
+
   async function answerKnowledge(job, text) {
     const api = API();
     if (!api) {
@@ -2006,42 +2061,29 @@
     const pending = addAssistant(job, '', [{ type: 'typing', text: '正在检索知识库…' }]);
     renderChat();
     try {
-      const { hits } = await api.searchKnowledge(text, { k: 6, publicOnly: true });
+      const result = await api.answerKnowledge(text, { k: 6, publicOnly: true });
       if (!job.messages.includes(pending)) return;
       job.messages = job.messages.filter(m => m !== pending);
-      if (!hits || !hits.length) {
-        addAssistant(job, `知识库未收录与“${esc(text.trim())}”直接匹配的条款。我不会补写条款号或标准原文。可以换一个关键词，或先把授权规范入库再检索。`, [
-          quickBlock([
-            { label: '打开知识库', act: 'open-knowledge', primary: true, icon: 'doc' },
-            { label: '看相似案例', q: '有没有类似的 DN150 案例？' }
-          ])
-        ]);
-        renderChat();
+      if (!result.hits || !result.hits.length) {
+        knowledgeNoHit(job, text);
         return;
       }
-      const ids = registerKnowledgeHits(hits);
-      const rows = hits.map(hit => {
-        const id = hit.id || `${hit.doc_id}:${hit.chunk_id}`;
-        const label = hit.kind === 'rule' ? hit.doc_id : `${hit.standard} §${hit.clause}`;
-        return `<button type="button" class="kbhit" data-cite="${esc(id)}">
-          <span class="kbhit__label">${esc(label)}</span>
-          <span class="kbhit__meta">${esc(hit.title)} · ${esc(hit.version)} · 生效 ${esc(hit.effective_date)}</span>
-          <span class="kbhit__text">${esc(hit.excerpt || hit.text || '')}</span>
-        </button>`;
-      }).join('');
-      addAssistant(job, `我在知识库里检索到 ${hits.length} 条相关条款，按相关度排序。${sourceBar(ids)}<div class="kbhits">${rows}</div>`, [
-        { type: 'note', text: '检索结果只做解释和引用，不改变工艺路线或 CFD 判定；条款是否适用于当前图纸仍由工艺工程师确认。' },
-        quickBlock([
-          { label: '确认工艺', act: 'confirm-process', primary: true, icon: 'check' },
-          { label: '找相似案例', q: '有没有类似的 DN150 案例？' },
-          { label: '打开知识库', act: 'open-knowledge' }
-        ])
-      ]);
-      renderChat();
+      renderKnowledgeAnswer(job, result);
     } catch (err) {
-      if (!job.messages.includes(pending)) return;
-      job.messages = job.messages.filter(m => m !== pending);
-      fallbackKnowledgeAnswer(job, text, err.message);
+      try {
+        const { hits } = await api.searchKnowledge(text, { k: 6, publicOnly: true });
+        if (!job.messages.includes(pending)) return;
+        job.messages = job.messages.filter(m => m !== pending);
+        if (!hits || !hits.length) {
+          knowledgeNoHit(job, text);
+          return;
+        }
+        renderKnowledgeHits(job, hits);
+      } catch (searchErr) {
+        if (!job.messages.includes(pending)) return;
+        job.messages = job.messages.filter(m => m !== pending);
+        fallbackKnowledgeAnswer(job, text, searchErr.message);
+      }
     }
   }
 

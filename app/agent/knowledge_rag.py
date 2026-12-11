@@ -8,7 +8,22 @@ _STANDARD_RE = re.compile(
 )
 _CLAUSE_RE = re.compile(r"§\s*([\d.]+)")
 _ARTICLE_RE = re.compile(r"第\s*([\d.]+)\s*条")
+_RULE_RE = re.compile(r"\bR-?\d+\b", re.IGNORECASE)
 _TRAILING_DOT = re.compile(r"\.+$")
+
+
+def _rule_code(hit: dict) -> str | None:
+    doc_id = str(hit.get("doc_id", ""))
+    if not doc_id.startswith("rule-"):
+        return None
+    tail = doc_id.split("-", 1)[1].upper()
+    if tail.startswith("R") and tail[1:].isdigit():
+        return f"R-{tail[1:]}"
+    return f"R-{tail}" if tail.isdigit() else tail
+
+
+def _rule_key(value: str) -> str:
+    return value.upper().replace("-", "")
 
 
 def _standard_key(prefix: str, code: str) -> tuple[str, str | None]:
@@ -19,13 +34,24 @@ def _standard_key(prefix: str, code: str) -> tuple[str, str | None]:
     return f"{prefix.upper().replace('/', '')}{code.upper()}", year
 
 
-def _answer_citations(answer: str) -> tuple[set[tuple[str, str | None]], set[str]]:
+def _answer_citations(
+    answer: str,
+) -> tuple[set[tuple[str, str | None]], set[str], set[str]]:
     standards = {
         _standard_key(prefix, code)
         for prefix, code in _STANDARD_RE.findall(answer or "")
     }
     clauses = set(_CLAUSE_RE.findall(answer or "")) | set(_ARTICLE_RE.findall(answer or ""))
-    return standards, {_TRAILING_DOT.sub("", clause) for clause in clauses}
+    rules = {_rule_key(match) for match in _RULE_RE.findall(answer or "")}
+    return standards, {_TRAILING_DOT.sub("", clause) for clause in clauses}, rules
+
+
+def _citation(hit: dict) -> str:
+    rule = _rule_code(hit)
+    if rule:
+        return rule
+    clause = str(hit.get("clause", "")).strip()
+    return f"{hit.get('standard', '')} §{clause}" if clause else str(hit.get("standard", ""))
 
 
 def _hit_standard(hit: dict) -> tuple[str, str | None]:
@@ -36,10 +62,10 @@ def _hit_standard(hit: dict) -> tuple[str, str | None]:
 
 
 def validate_citations(answer: str, hits: list[dict]) -> bool:
-    standards, clauses = _answer_citations(answer)
+    standards, clauses, rules = _answer_citations(answer)
     if not hits:
-        return not standards and not clauses
-    if not standards and not clauses:
+        return not standards and not clauses and not rules
+    if not standards and not clauses and not rules:
         return False
 
     known: dict[str, set[str]] = {}
@@ -50,6 +76,14 @@ def validate_citations(answer: str, hits: list[dict]) -> bool:
             return False
         if year is not None and year not in known[key] and known[key] != {""}:
             return False
+
+    known_rules = {
+        _rule_key(rule)
+        for hit in hits
+        if (rule := _rule_code(hit)) is not None
+    }
+    if not rules <= known_rules:
+        return False
 
     known_clauses = {
         _TRAILING_DOT.sub("", str(hit.get("clause", "")))
@@ -62,10 +96,7 @@ def validate_citations(answer: str, hits: list[dict]) -> bool:
 def build_knowledge_context(hits: list[dict]) -> str:
     blocks = []
     for index, hit in enumerate(hits, start=1):
-        clause = str(hit.get("clause", "")).strip()
-        citation = str(hit.get("standard", ""))
-        if clause:
-            citation += f" §{clause}"
+        citation = _citation(hit)
         citation += f" · {hit.get('version', '')}"
         if hit.get("effective_date"):
             citation += f" · 生效 {hit['effective_date']}"
@@ -77,12 +108,9 @@ def build_knowledge_context(hits: list[dict]) -> str:
 def _template_answer(hits: list[dict]) -> str:
     parts = []
     for hit in hits[:3]:
-        clause = str(hit.get("clause", "")).strip()
-        citation = str(hit.get("standard", ""))
-        if clause:
-            citation += f" §{clause}"
+        citation = _citation(hit)
         citation += f"（{hit.get('version', '')}）"
-        excerpt = (hit.get("excerpt") or hit.get("text") or "").strip()
+        excerpt = (hit.get("excerpt") or hit.get("text") or "").strip().rstrip("。")
         parts.append(f"{citation}：{excerpt}")
     return "根据知识库命中的条款：" + "；".join(parts) + "。"
 
