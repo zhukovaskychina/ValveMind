@@ -1,6 +1,6 @@
 export function createApi(fetchImpl = (...args) => fetch(...args)) {
   async function request(url, options = {}) {
-    const response = await fetchImpl(url, options);
+    const response = await fetchImpl(url, { credentials: 'same-origin', ...options });
     if (!response.ok) {
       let detail = response.statusText || 'request failed';
       try {
@@ -17,6 +17,36 @@ export function createApi(fetchImpl = (...args) => fetch(...args)) {
   const authHeaders = (token) => (token ? { 'X-Admin-Token': token } : {});
 
   return {
+    login(username, password) {
+      return request('/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username, password }),
+      });
+    },
+    logout() {
+      return request('/api/auth/logout', { method: 'POST' });
+    },
+    me() {
+      return request('/api/auth/me');
+    },
+    listUsers(token = '') {
+      return request('/api/users', { headers: authHeaders(token) });
+    },
+    createUser(payload, token = '') {
+      return request('/api/users', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...authHeaders(token) },
+        body: JSON.stringify(payload),
+      });
+    },
+    updateUser(userId, payload, token = '') {
+      return request(`/api/users/${userId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', ...authHeaders(token) },
+        body: JSON.stringify(payload),
+      });
+    },
     createJob(file, params) {
       const form = new FormData();
       form.append('file', file);
@@ -96,6 +126,23 @@ export function createApi(fetchImpl = (...args) => fetch(...args)) {
       return request(`/api/knowledge/docs/${encodeURIComponent(docId)}`, {
         method: 'DELETE',
         headers: authHeaders(token),
+      });
+    },
+    listCases(publicOnly = true, token = '') {
+      return request(`/api/cases?public_only=${publicOnly ? 'true' : 'false'}`, {
+        headers: authHeaders(token),
+      });
+    },
+    getCase(caseId, token = '') {
+      return request(`/api/cases/${encodeURIComponent(caseId)}`, {
+        headers: authHeaders(token),
+      });
+    },
+    searchCases({ query = '', filters = {}, k = 10, caseCard = null } = {}) {
+      return request('/api/cases/search', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(caseCard ? { case: caseCard, k } : { query, filters, k }),
       });
     },
     health() {

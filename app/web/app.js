@@ -5,7 +5,6 @@
   const API = () => window.VM_API || null;
   const $ = (sel, root = document) => root.querySelector(sel);
   const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
-  const ADMIN_TOKEN_KEY = 'vm.adminToken';
 
   const state = {
     jobs: [],
@@ -28,13 +27,16 @@
     kbSources: {},
     kbLoading: false,
     kbRemote: false,
+    kbCases: [],
+    kbCasesRemote: false,
     kbIncludeInternal: false,
-    kbToken: '',
-    adminRequired: false,
-    adminAuthed: false,
-    adminPending: null
+    me: null,
+    users: [],
+    userLoading: false,
+    userMode: 'create',
+    userTarget: null,
+    booted: false
   };
-  state.kbToken = readAdminToken();
 
   const el = {
     sidebar: $('#sidebar'),
@@ -113,15 +115,38 @@
     kbSubmit: $('#kbSubmit'),
     kbCancel: $('#kbCancel'),
     kbCancelBtn: $('#kbCancelBtn'),
-    kbAdmin: $('#kbAdmin'),
-    kbAdminLabel: $('#kbAdminLabel'),
-    adminDialog: $('#adminDialog'),
-    adminForm: $('#adminForm'),
-    adminToken: $('#adminToken'),
-    adminError: $('#adminError'),
-    adminSubmit: $('#adminSubmit'),
-    adminClose: $('#adminClose'),
-    adminCancelBtn: $('#adminCancelBtn'),
+    appRoot: $('#appRoot'),
+    authScreen: $('#authScreen'),
+    loginForm: $('#loginForm'),
+    loginUser: $('#loginUser'),
+    loginPass: $('#loginPass'),
+    loginError: $('#loginError'),
+    loginSubmit: $('#loginSubmit'),
+    logoutBtn: $('#logoutBtn'),
+    userAvatar: $('#userAvatar'),
+    userName: $('#userName'),
+    userRole: $('#userRole'),
+    usersBtn: $('#usersBtn'),
+    userCount: $('#userCount'),
+    userPane: $('#userPane'),
+    usersBack: $('#usersBack'),
+    userCreateBtn: $('#userCreateBtn'),
+    userStats: $('#userStats'),
+    userBody: $('#userBody'),
+    userDialog: $('#userDialog'),
+    userForm: $('#userForm'),
+    userDialogKicker: $('#userDialogKicker'),
+    userDialogTitle: $('#userDialogTitle'),
+    userDialogLead: $('#userDialogLead'),
+    userNameField: $('#userNameField'),
+    userUsername: $('#userUsername'),
+    userPassword: $('#userPassword'),
+    userRoleField: $('#userRoleField'),
+    userRoleSelect: $('#userRole'),
+    userFormError: $('#userFormError'),
+    userSubmit: $('#userSubmit'),
+    userClose: $('#userClose'),
+    userCancelBtn: $('#userCancelBtn'),
     toast: $('#toast'),
     live: $('#live'),
     modeInfo: $('#modeInfo'),
@@ -147,23 +172,6 @@
   };
 
   /* ---------------------------------- utils --------------------------------- */
-
-  function readAdminToken() {
-    try {
-      return sessionStorage.getItem(ADMIN_TOKEN_KEY) || '';
-    } catch {
-      return '';
-    }
-  }
-
-  function saveAdminToken(token) {
-    try {
-      if (token) sessionStorage.setItem(ADMIN_TOKEN_KEY, token);
-      else sessionStorage.removeItem(ADMIN_TOKEN_KEY);
-    } catch {
-      // sessionStorage can be unavailable in private or sandboxed contexts
-    }
-  }
 
   function esc(s) {
     return String(s ?? '').replace(/[&<>"']/g, c => ({
@@ -335,10 +343,10 @@
     state.kbLoading = true;
     renderKnowledge();
     try {
-      const includeInternal = state.kbIncludeInternal && (!state.adminRequired || Boolean(state.kbToken));
-      const docs = await api.listKnowledgeDocs(includeInternal, state.kbToken);
+      const includeInternal = state.kbIncludeInternal;
+      const docs = await api.listKnowledgeDocs(includeInternal);
       const details = await Promise.all(
-        docs.map(doc => api.getKnowledgeDoc(doc.doc_id, state.kbToken).catch(() => null))
+        docs.map(doc => api.getKnowledgeDoc(doc.doc_id).catch(() => null))
       );
       const sources = {};
       const chunks = [];
@@ -384,18 +392,81 @@
       state.kbRemote = true;
       if (!quiet) toast(`知识库已加载 ${docs.length} 个文档`);
     } catch (err) {
+      if (isAuthError(err)) {
+        state.kbLoading = false;
+        doLogout();
+        return;
+      }
       state.kbRemote = false;
       state.kbDocs = [];
       state.kbChunks = [];
       if (!quiet) toast(`知识库接口不可用：${err.message}`);
-    } finally {
-      state.kbLoading = false;
-      renderKnowledge();
     }
+    try {
+      const { cases } = await api.listCases(!state.kbIncludeInternal);
+      state.kbCases = (cases || []).map(caseView);
+      state.kbCasesRemote = true;
+    } catch (err) {
+      if (isAuthError(err)) {
+        state.kbLoading = false;
+        doLogout();
+        return;
+      }
+      state.kbCases = [];
+      state.kbCasesRemote = false;
+    }
+    state.kbLoading = false;
+    renderKnowledge();
+  }
+
+  function caseView(card) {
+    const conditions = card.conditions || {};
+    const metrics = card.metrics || {};
+    const verdictState = card.verdict?.state;
+    const feasible = verdictState === 'feasible' ? true : verdictState === 'infeasible' ? false : null;
+    const label = verdictState === 'feasible' ? '水力可行'
+      : verdictState === 'infeasible' ? '水力超限' : '不确定/未收敛';
+    const dp = metrics.dp_kpa ?? metrics.deltaP;
+    const vmax = metrics.max_velocity_m_s ?? metrics.vmax;
+    return {
+      id: card.case_id,
+      kind: 'case',
+      caseId: card.case_id,
+      title: card.title,
+      valve: `PN${card.pn ?? '—'} DN${card.dn ?? '—'} 阀`,
+      material: card.material || '—',
+      date: card.date || '',
+      similarity: card.similarity ?? null,
+      source: card.sensitivity === 'public' ? 'record' : 'internal',
+      sensitivity: card.sensitivity || 'public',
+      review: card.review === 'reviewed' ? 'confirmed' : 'pending',
+      conditions: {
+        fluid: conditions.fluid || 'water',
+        temp: conditions.temperature_c ?? 20,
+        opening: conditions.opening_pct ?? card.opening,
+        inletVelocity: conditions.inlet_velocity_m_s,
+        outletPressureKpa: conditions.outlet_pressure_kpa_abs
+      },
+      metrics: {
+        deltaP: dp,
+        kv: metrics.kv_100pct ?? metrics.kv,
+        vmax,
+        pmin: metrics.min_pressure_kpa_abs ?? metrics.pmin,
+        sigma: metrics.cavitation_index ?? metrics.sigma
+      },
+      verdict: label,
+      feasible,
+      summary: `历史运行：ΔP ${num(dp, 2)} kPa，vmax ${num(vmax, 2)} m/s。数值只作参考。`,
+      note: '历史运行记录，数值不参与当前判定。'
+    };
+  }
+
+  function currentCases() {
+    return state.kbCasesRemote ? state.kbCases : D.CASES;
   }
 
   function findCase(id) {
-    return D.CASES.find(c => c.id === id) || null;
+    return currentCases().find(c => c.id === id) || D.CASES.find(c => c.id === id) || null;
   }
 
   function anyRunningRun() {
@@ -2070,6 +2141,11 @@
       }
       renderKnowledgeAnswer(job, result);
     } catch (err) {
+      if (isAuthError(err)) {
+        if (job.messages.includes(pending)) job.messages = job.messages.filter(m => m !== pending);
+        doLogout();
+        return;
+      }
       try {
         const { hits } = await api.searchKnowledge(text, { k: 6, publicOnly: true });
         if (!job.messages.includes(pending)) return;
@@ -2082,6 +2158,10 @@
       } catch (searchErr) {
         if (!job.messages.includes(pending)) return;
         job.messages = job.messages.filter(m => m !== pending);
+        if (isAuthError(searchErr)) {
+          doLogout();
+          return;
+        }
         fallbackKnowledgeAnswer(job, text, searchErr.message);
       }
     }
@@ -2104,12 +2184,14 @@
   function answerCases(job, text) {
     const wants50 = /50|半开/.test(text);
     const wants100 = /全开|100/.test(text);
-    let list = D.CASES;
-    if (wants50) list = list.filter(c => c.conditions.opening === 50);
-    else if (wants100) list = list.filter(c => c.conditions.opening === 100);
-    if (!list.length) list = D.CASES;
-    const ordered = list.slice().sort((a, b) => b.similarity - a.similarity);
-    addAssistant(job, `我找到 ${ordered.length} 个结构化的历史案例（合成数据），按相似度排序。它们只提供工况和结果作参考，不会改写当前图纸的结论。`, [
+    const all = currentCases();
+    let list = all;
+    if (wants50) list = list.filter(c => Number(c.conditions.opening) === 50);
+    else if (wants100) list = list.filter(c => Number(c.conditions.opening) === 100);
+    if (!list.length) list = all;
+    const ordered = list.slice().sort((a, b) => (b.similarity || 0) - (a.similarity || 0));
+    const sourceLabel = state.kbCasesRemote ? '来自案例记忆' : '合成数据';
+    addAssistant(job, `我找到 ${ordered.length} 个结构化的历史案例（${sourceLabel}），按相似度排序。它们只提供工况和结果作参考，不会改写当前图纸的结论。`, [
       { type: 'cases', ids: ordered.map(c => c.id) },
       { type: 'note', text: '案例数值来自历史运行；用“用此工况预填”只会填入工况，仍需重新运行当前计算。' },
       quickBlock([
@@ -2863,25 +2945,160 @@
 
   function refreshReportBtn() {
     const job = activeJob();
-    el.reportBtn.hidden = state.view === 'knowledge' || !(job?.report) || state.artifactOpen;
+    el.reportBtn.hidden = state.view !== 'chat' || !(job?.report) || state.artifactOpen;
   }
 
   function refreshTopbar() {
-    const knowledge = state.view === 'knowledge';
+    const view = state.view;
     const job = activeJob();
-    el.crumbCurrent.textContent = knowledge ? '知识库' : job ? job.title : '新对话';
-    el.knowledgeBtn.classList.toggle('is-active', knowledge);
-    if (knowledge) el.knowledgeBtn.setAttribute('aria-current', 'page');
+    el.crumbCurrent.textContent = view === 'knowledge' ? '知识库' : view === 'users' ? '用户管理' : job ? job.title : '新对话';
+    el.knowledgeBtn.classList.toggle('is-active', view === 'knowledge');
+    if (view === 'knowledge') el.knowledgeBtn.setAttribute('aria-current', 'page');
     else el.knowledgeBtn.removeAttribute('aria-current');
+    el.usersBtn.classList.toggle('is-active', view === 'users');
+    if (view === 'users') el.usersBtn.setAttribute('aria-current', 'page');
+    else el.usersBtn.removeAttribute('aria-current');
     refreshReportBtn();
   }
 
-  /* ------------------------------- knowledge -------------------------------- */
+  /* ------------------------------ auth & users ------------------------------ */
+
+  const ROLE_LABELS = { admin: '管理员', engineer: '工程师', viewer: '只读' };
+
+  function roleLabel(role) {
+    return ROLE_LABELS[role] || role || '未知';
+  }
+
+  function isAuthError(err) {
+    return /login required|not authenticated/i.test(String(err?.message || ''));
+  }
+
+  function fmtDate(value) {
+    if (!value) return '—';
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return '—';
+    return date.toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
+  }
+
+  function updateUserUI() {
+    const me = state.me;
+    if (!me) return;
+    el.userName.textContent = me.username;
+    el.userRole.textContent = roleLabel(me.role);
+    el.userAvatar.textContent = (me.username || '?').slice(0, 1);
+    const isAdmin = me.role === 'admin';
+    el.usersBtn.hidden = !isAdmin;
+    el.kbIngest.hidden = !isAdmin;
+    if (!isAdmin && state.view === 'users') showChatView();
+  }
+
+  function showLogin() {
+    el.appRoot.hidden = true;
+    el.authScreen.hidden = false;
+    el.loginError.textContent = '';
+    el.loginPass.value = '';
+    requestAnimationFrame(() => el.loginUser.focus());
+  }
+
+  function enterApp(user) {
+    state.me = user;
+    el.authScreen.hidden = true;
+    el.appRoot.hidden = false;
+    updateUserUI();
+    if (!state.booted) {
+      state.booted = true;
+      createDemo();
+      renderKnowledge();
+      loadKnowledge({ quiet: true });
+      renderSidebar();
+      renderChat();
+      refreshComposer();
+      refreshTopbar();
+      el.artifact.hidden = true;
+      autoGrow();
+    }
+    focusComposer();
+  }
+
+  async function bootAuth() {
+    const api = API();
+    if (!api) {
+      enterApp({ id: 0, username: '本地演示', role: 'admin', active: true });
+      return;
+    }
+    try {
+      const { user } = await api.me();
+      enterApp(user);
+    } catch {
+      showLogin();
+    }
+  }
+
+  async function submitLogin(e) {
+    e.preventDefault();
+    const api = API();
+    if (!api) {
+      el.loginError.textContent = '接口不可用：请通过 uvicorn 启动服务后再登录。';
+      return;
+    }
+    const username = el.loginUser.value.trim();
+    const password = el.loginPass.value;
+    if (!username || !password) {
+      el.loginError.textContent = '请输入用户名和密码。';
+      return;
+    }
+    el.loginError.textContent = '';
+    el.loginSubmit.disabled = true;
+    el.loginSubmit.textContent = '登录中…';
+    try {
+      const { user } = await api.login(username, password);
+      el.loginForm.reset();
+      enterApp(user);
+      toast(`欢迎，${user.username}`);
+    } catch (err) {
+      el.loginError.textContent = err.message || '登录失败';
+    } finally {
+      el.loginSubmit.disabled = false;
+      el.loginSubmit.textContent = '登录';
+    }
+  }
+
+  async function doLogout() {
+    if (API()) {
+      try { await API().logout(); } catch { /* session may already be gone */ }
+    }
+    state.me = null;
+    state.users = [];
+    state.jobs = [];
+    state.activeId = null;
+    state.attachment = null;
+    state.artifactOpen = false;
+    state.view = 'chat';
+    state.booted = false;
+    state.kbDocs = [];
+    state.kbChunks = [];
+    state.kbSources = {};
+    state.kbCases = [];
+    state.kbCasesRemote = false;
+    state.kbRemote = false;
+    state.kbIncludeInternal = false;
+    state.kbQuery = '';
+    state.kbKind = 'all';
+    state.kbTab = 'standards';
+    el.kbInternal.checked = false;
+    el.kbCount.textContent = '8 条';
+    el.artifact.hidden = true;
+    el.knowledgePane.hidden = true;
+    el.userPane.hidden = true;
+    el.chatpane.hidden = false;
+    showLogin();
+  }
 
   function showChatView() {
-    if (state.view !== 'knowledge') return;
+    if (state.view === 'chat') return;
     state.view = 'chat';
     el.knowledgePane.hidden = true;
+    el.userPane.hidden = true;
     el.chatpane.hidden = false;
     refreshTopbar();
   }
@@ -2891,10 +3108,10 @@
     if (state.artifactOpen) closeArtifact({ restoreFocus: false });
     el.chatpane.hidden = true;
     el.artifact.hidden = true;
+    el.userPane.hidden = true;
     el.workspace.classList.remove('has-artifact');
     el.knowledgePane.hidden = false;
     renderKnowledge();
-    refreshAdminStatus();
     loadKnowledge({ quiet: true });
     refreshTopbar();
     closeSidebar();
@@ -2905,14 +3122,205 @@
   }
 
   function closeKnowledge() {
-    state.view = 'chat';
-    el.knowledgePane.hidden = true;
-    el.chatpane.hidden = false;
+    showChatView();
     renderChat();
-    refreshTopbar();
     refreshComposer();
     focusComposer();
   }
+
+  async function loadUsers() {
+    const api = API();
+    if (!api) return;
+    state.userLoading = true;
+    renderUsers();
+    try {
+      const { users } = await api.listUsers();
+      state.users = users || [];
+    } catch (err) {
+      if (isAuthError(err)) {
+        doLogout();
+        return;
+      }
+      toast(`用户列表加载失败：${err.message}`);
+    } finally {
+      state.userLoading = false;
+      renderUsers();
+    }
+  }
+
+  function renderUsers() {
+    if (!el.userBody) return;
+    const users = state.users;
+    const admins = users.filter(user => user.role === 'admin' && user.active).length;
+    const active = users.filter(user => user.active).length;
+    el.userCount.textContent = `${users.length} 人`;
+    el.userStats.innerHTML = `
+      <div class="kbstat"><span>账号总数</span><strong>${state.userLoading ? '—' : users.length}</strong><small>含已禁用账号</small></div>
+      <div class="kbstat"><span>启用账号</span><strong>${active}</strong><small>可登录工作台</small></div>
+      <div class="kbstat"><span>管理员</span><strong>${admins}</strong><small>至少保留 1 个</small></div>
+      <div class="kbstat"><span>会话</span><strong>Cookie</strong><small>HttpOnly · 12 小时</small></div>`;
+    if (state.userLoading && !users.length) {
+      el.userBody.innerHTML = `<tr><td colspan="6"><div class="kbempty">${svg('users')}<strong>正在读取账号…</strong><p>从 /api/users 加载用户列表。</p></div></td></tr>`;
+      return;
+    }
+    if (!users.length) {
+      el.userBody.innerHTML = `<tr><td colspan="6"><div class="kbempty">${svg('users')}<strong>还没有账号</strong><p>新建一个账号开始使用。</p></div></td></tr>`;
+      return;
+    }
+    el.userBody.innerHTML = users.map(user => {
+      const self = user.id === state.me?.id;
+      const roleOptions = ['admin', 'engineer', 'viewer'].map(role =>
+        `<option value="${role}"${role === user.role ? ' selected' : ''}>${roleLabel(role)}</option>`
+      ).join('');
+      return `<tr>
+        <td><span class="kbdoc"><strong>${esc(user.username)}${self ? ' · 当前账号' : ''}</strong><small>${esc(roleLabel(user.role))}</small></span></td>
+        <td><select class="userrole" data-user-role="${user.id}" ${self ? 'disabled' : ''} aria-label="修改 ${esc(user.username)} 的角色">${roleOptions}</select></td>
+        <td><span class="chip ${user.active ? 'chip--good' : 'chip--warn'}">${user.active ? '启用' : '已禁用'}</span></td>
+        <td>${esc(fmtDate(user.last_login_at))}</td>
+        <td>${esc(fmtDate(user.created_at))}</td>
+        <td><span class="userrowactions">
+          <button type="button" class="linkbtn" data-user-reset="${user.id}">重置密码</button>
+          ${self ? '' : `<button type="button" class="linkbtn" data-user-toggle="${user.id}">${user.active ? '禁用' : '启用'}</button>`}
+        </span></td>
+      </tr>`;
+    }).join('');
+  }
+
+  function openUsers() {
+    if (state.me?.role !== 'admin') {
+      toast('只有管理员可以管理用户');
+      return;
+    }
+    state.view = 'users';
+    if (state.artifactOpen) closeArtifact({ restoreFocus: false });
+    el.chatpane.hidden = true;
+    el.artifact.hidden = true;
+    el.workspace.classList.remove('has-artifact');
+    el.knowledgePane.hidden = true;
+    el.userPane.hidden = false;
+    renderUsers();
+    loadUsers();
+    refreshTopbar();
+    closeSidebar();
+    requestAnimationFrame(() => {
+      if (window.innerWidth > 900) el.userCreateBtn.focus({ preventScroll: true });
+      else el.usersBack.focus({ preventScroll: true });
+    });
+  }
+
+  function closeUsers() {
+    showChatView();
+    renderChat();
+    refreshComposer();
+    focusComposer();
+  }
+
+  function openUserDialog(mode, user = null) {
+    state.userMode = mode;
+    state.userTarget = user;
+    el.userFormError.textContent = '';
+    el.userForm.reset();
+    if (mode === 'reset') {
+      el.userDialogKicker.textContent = 'RESET PASSWORD';
+      el.userDialogTitle.textContent = '重置密码';
+      el.userDialogLead.textContent = `为 ${user?.username || '该用户'} 设置新密码。保存后该用户的现有会话会立即失效。`;
+      el.userNameField.hidden = true;
+      el.userRoleField.hidden = true;
+      el.userUsername.required = false;
+    } else {
+      el.userDialogKicker.textContent = 'NEW ACCOUNT';
+      el.userDialogTitle.textContent = '新建用户';
+      el.userDialogLead.textContent = '创建一个可以登录工作台的账号。';
+      el.userNameField.hidden = false;
+      el.userRoleField.hidden = false;
+      el.userUsername.required = true;
+      el.userRoleSelect.value = 'viewer';
+    }
+    el.userPassword.value = '';
+    if (typeof el.userDialog.showModal === 'function') {
+      if (!el.userDialog.open) el.userDialog.showModal();
+    } else {
+      el.userDialog.setAttribute('open', '');
+    }
+    requestAnimationFrame(() => (mode === 'reset' ? el.userPassword : el.userUsername).focus({ preventScroll: true }));
+  }
+
+  function closeUserDialog() {
+    if (el.userDialog.open) el.userDialog.close();
+    else el.userDialog.removeAttribute('open');
+  }
+
+  async function submitUserForm(e) {
+    e.preventDefault();
+    const api = API();
+    if (!api) {
+      el.userFormError.textContent = '接口不可用：请通过 uvicorn 启动服务。';
+      return;
+    }
+    const password = el.userPassword.value;
+    if (!password) {
+      el.userFormError.textContent = '请输入密码。';
+      return;
+    }
+    el.userFormError.textContent = '';
+    el.userSubmit.disabled = true;
+    el.userSubmit.textContent = '保存中…';
+    try {
+      if (state.userMode === 'reset') {
+        const target = state.userTarget;
+        const { user } = await api.updateUser(target.id, { password });
+        closeUserDialog();
+        toast(`已重置 ${user.username} 的密码`);
+        if (target.id === state.me?.id) {
+          await doLogout();
+          toast('密码已更新，请重新登录');
+          return;
+        }
+      } else {
+        const { user } = await api.createUser({
+          username: el.userUsername.value.trim(),
+          password,
+          role: el.userRoleSelect.value
+        });
+        closeUserDialog();
+        toast(`已创建用户 ${user.username}`);
+      }
+      await loadUsers();
+    } catch (err) {
+      el.userFormError.textContent = err.message;
+    } finally {
+      el.userSubmit.disabled = false;
+      el.userSubmit.textContent = '保存';
+    }
+  }
+
+  async function toggleUser(user) {
+    const api = API();
+    if (!api) return;
+    try {
+      await api.updateUser(user.id, { active: !user.active });
+      toast(user.active ? `已禁用 ${user.username}` : `已启用 ${user.username}`);
+      await loadUsers();
+    } catch (err) {
+      toast(err.message);
+      await loadUsers();
+    }
+  }
+
+  async function changeUserRole(user, role) {
+    const api = API();
+    if (!api) return;
+    try {
+      await api.updateUser(user.id, { role });
+      toast(`已更新 ${user.username} 的角色`);
+      await loadUsers();
+    } catch (err) {
+      toast(err.message);
+      await loadUsers();
+    }
+  }
+
+  /* ------------------------------- knowledge -------------------------------- */
 
   function kbMatchesDoc(k, q, kind) {
     if (kind === 'case') return false;
@@ -2959,8 +3367,10 @@
     return `<div class="kbtablewrap"><table class="kbtable kbcase-table">
       <thead><tr><th>案例</th><th>历史工况</th><th>结果</th><th>复核</th><th>日期</th><th><span class="sr-only">操作</span></th></tr></thead>
       <tbody>${cases.map(c => `<tr>
-        <td><span class="kbdoc"><strong>${esc(c.caseId)}</strong><small>${esc(c.title)}</small></span><span class="kbmeta">${esc(c.material)} · 相似度 ${Math.round(c.similarity * 100)}%</span></td>
-        <td>${num(c.conditions.flow, 0)} m³/h · ${num(c.conditions.outletPressure, 2)} MPa · 开度 ${num(c.conditions.opening, 0)}%</td>
+        <td><span class="kbdoc"><strong>${esc(c.caseId)}</strong><small>${esc(c.title)}</small></span><span class="kbmeta">${esc(c.material)} · ${c.similarity != null ? `相似度 ${Math.round(c.similarity * 100)}%` : '历史运行'}</span></td>
+        <td>${c.conditions.inletVelocity != null
+          ? `${num(c.conditions.inletVelocity, 2)} m/s · ${num(c.conditions.outletPressureKpa, 1)} kPa(abs) · 开度 ${num(c.conditions.opening, 0)}%`
+          : `${num(c.conditions.flow, 0)} m³/h · ${num(c.conditions.outletPressure, 2)} MPa · 开度 ${num(c.conditions.opening, 0)}%`}</td>
         <td><span class="chip ${c.feasible ? 'chip--good' : 'chip--bad'}">${esc(c.verdict)}</span></td>
         <td>${c.review === 'confirmed' ? '已确认' : '待确认'}</td>
         <td>${esc(c.date)}</td>
@@ -2974,18 +3384,19 @@
     const kind = state.kbKind;
     const source = state.kbRemote ? state.kbChunks : D.KNOWLEDGE;
     const docs = source.filter(k => kbMatchesDoc(k, q, kind));
-    const cases = D.CASES.filter(c => kbMatchesCase(c, q, kind));
+    const allCases = currentCases();
+    const cases = allCases.filter(c => kbMatchesCase(c, q, kind));
     const standards = source.filter(k => k.kind === 'standard');
     const rules = source.filter(k => k.kind === 'rule');
     const modeLabel = state.kbLoading ? '加载中…' : state.kbRemote ? '接口数据' : '本地演示';
     el.kbMode.textContent = modeLabel;
     el.kbStats.innerHTML = `
       <div class="kbstat"><span>知识条目</span><strong>${state.kbLoading ? '—' : source.length}</strong><small>规范 ${standards.length} · 规则 ${rules.length}</small></div>
-      <div class="kbstat"><span>案例记忆</span><strong>${D.CASES.length}</strong><small>合成 · 已复核</small></div>
+      <div class="kbstat"><span>案例记忆</span><strong>${allCases.length}</strong><small>${state.kbCasesRemote ? '来自 /api/cases' : '本地演示 · 合成'}</small></div>
       <div class="kbstat"><span>现行版本</span><strong>${source.filter(k => k.status === 'current').length}</strong><small>${state.kbRemote ? '来自 /api/knowledge' : '全部为演示条目'}</small></div>
       <div class="kbstat"><span>检索方式</span><strong>条款检索</strong><small>${state.kbRemote ? 'FTS5 · 元数据过滤' : '演示匹配'}</small></div>`;
     el.kbStandardCount.textContent = state.kbLoading ? '—' : String(source.length);
-    el.kbCaseCount.textContent = String(D.CASES.length);
+    el.kbCaseCount.textContent = String(allCases.length);
     el.kbCount.textContent = state.kbLoading ? '加载中' : `${source.length} 条`;
     $$('.kbseg__btn', el.knowledgePane).forEach(btn => {
       btn.classList.toggle('is-active', btn.dataset.kbkind === state.kbKind);
@@ -3012,118 +3423,9 @@
     renderKnowledge();
   }
 
-  function updateAdminUI() {
-    if (!el.kbAdmin) return;
-    el.kbAdmin.hidden = !state.adminRequired;
-    if (!state.adminRequired) return;
-    el.kbAdmin.classList.toggle('is-authed', state.adminAuthed);
-    el.kbAdminLabel.textContent = state.adminAuthed ? '管理员 · 退出' : '管理员登录';
-    el.kbAdmin.setAttribute('aria-pressed', String(state.adminAuthed));
-  }
-
-  async function refreshAdminStatus() {
-    const api = API();
-    if (!api) {
-      state.adminRequired = false;
-      state.adminAuthed = true;
-      updateAdminUI();
-      return;
-    }
-    try {
-      const status = await api.knowledgeAdminStatus(state.kbToken);
-      state.adminRequired = Boolean(status.required);
-      state.adminAuthed = Boolean(status.authenticated);
-      if (!state.adminAuthed) {
-        state.kbToken = '';
-        saveAdminToken('');
-      }
-    } catch {
-      state.adminRequired = false;
-      state.adminAuthed = true;
-    }
-    updateAdminUI();
-  }
-
-  function openAdminLogin(pending = null) {
-    if (!state.adminRequired) {
-      toast('服务端未配置 VALVEMIND_ADMIN_TOKEN，当前为公开模式');
-      return;
-    }
-    state.adminPending = pending;
-    el.adminError.textContent = '';
-    el.adminToken.value = '';
-    if (typeof el.adminDialog.showModal === 'function') {
-      if (!el.adminDialog.open) el.adminDialog.showModal();
-    } else {
-      el.adminDialog.setAttribute('open', '');
-    }
-    requestAnimationFrame(() => el.adminToken.focus({ preventScroll: true }));
-  }
-
-  function closeAdminLogin() {
-    if (el.adminDialog.open) el.adminDialog.close();
-    else el.adminDialog.removeAttribute('open');
-  }
-
-  async function submitAdminLogin(e) {
-    e.preventDefault();
-    const api = API();
-    if (!api) {
-      el.adminError.textContent = '接口不可用：请通过 uvicorn 启动服务后再登录。';
-      return;
-    }
-    const token = el.adminToken.value.trim();
-    if (!token) {
-      el.adminError.textContent = '请输入管理令牌。';
-      return;
-    }
-    el.adminError.textContent = '';
-    el.adminSubmit.disabled = true;
-    el.adminSubmit.textContent = '验证中…';
-    try {
-      const status = await api.knowledgeAdminStatus(token);
-      if (!status.authenticated) {
-        el.adminError.textContent = '令牌不正确，请重新输入。';
-        return;
-      }
-      state.kbToken = token;
-      saveAdminToken(token);
-      state.adminRequired = Boolean(status.required);
-      state.adminAuthed = true;
-      const pending = state.adminPending;
-      state.adminPending = null;
-      updateAdminUI();
-      closeAdminLogin();
-      toast('已进入管理员模式');
-      if (pending === 'internal') {
-        state.kbIncludeInternal = true;
-        el.kbInternal.checked = true;
-      }
-      await loadKnowledge({ quiet: true });
-      if (pending === 'ingest') openKbIngest();
-    } catch (err) {
-      el.adminError.textContent = err.message;
-    } finally {
-      el.adminSubmit.disabled = false;
-      el.adminSubmit.textContent = '登录';
-    }
-  }
-
-  function logoutAdmin() {
-    state.kbToken = '';
-    saveAdminToken('');
-    state.adminAuthed = !state.adminRequired;
-    state.adminPending = null;
-    state.kbIncludeInternal = false;
-    el.kbInternal.checked = false;
-    updateAdminUI();
-    loadKnowledge({ quiet: true });
-    toast('已退出管理员模式');
-  }
-
   function requestKbIngest() {
-    if (state.adminRequired && !state.adminAuthed) {
-      openAdminLogin('ingest');
+    if (state.me?.role !== 'admin') {
+      toast('只有管理员可以上传规范');
       return;
     }
     openKbIngest();
@@ -3173,7 +3475,7 @@
     el.kbSubmit.disabled = true;
     el.kbSubmit.textContent = '入库中…';
     try {
-      const result = await api.ingestKnowledge(file, meta, state.kbToken);
+      const result = await api.ingestKnowledge(file, meta);
       el.kbIngestForm.reset();
       closeKbIngest();
       const chunks = result?.doc?.chunk_count ?? result?.doc?.chunks?.length ?? 0;
@@ -3182,13 +3484,12 @@
       state.kbKind = 'all';
       await loadKnowledge({ quiet: true });
     } catch (err) {
-      if (/admin token/i.test(err.message)) {
+      if (isAuthError(err)) {
         closeKbIngest();
-        openAdminLogin('ingest');
-        toast('请先以管理员身份登录');
-      } else {
-        el.kbFormError.textContent = err.message;
+        doLogout();
+        return;
       }
+      el.kbFormError.textContent = err.message;
     } finally {
       el.kbSubmit.disabled = false;
       el.kbSubmit.textContent = '入库';
@@ -3940,23 +4241,37 @@
     el.kbIngestDialog.addEventListener('click', (e) => {
       if (e.target === el.kbIngestDialog) closeKbIngest();
     });
-    el.kbAdmin.addEventListener('click', () => {
-      if (state.adminRequired && state.adminAuthed) logoutAdmin();
-      else openAdminLogin();
+    el.loginForm.addEventListener('submit', submitLogin);
+    el.logoutBtn.addEventListener('click', doLogout);
+    el.usersBtn.addEventListener('click', openUsers);
+    el.usersBack.addEventListener('click', closeUsers);
+    el.userCreateBtn.addEventListener('click', () => openUserDialog('create'));
+    el.userForm.addEventListener('submit', submitUserForm);
+    el.userClose.addEventListener('click', closeUserDialog);
+    el.userCancelBtn.addEventListener('click', closeUserDialog);
+    el.userDialog.addEventListener('click', (e) => {
+      if (e.target === el.userDialog) closeUserDialog();
     });
-    el.adminForm.addEventListener('submit', submitAdminLogin);
-    el.adminClose.addEventListener('click', closeAdminLogin);
-    el.adminCancelBtn.addEventListener('click', closeAdminLogin);
-    el.adminDialog.addEventListener('click', (e) => {
-      if (e.target === el.adminDialog) closeAdminLogin();
+    el.userBody.addEventListener('change', (e) => {
+      const select = e.target.closest('[data-user-role]');
+      if (!select) return;
+      const user = state.users.find(item => item.id === Number(select.dataset.userRole));
+      if (user) changeUserRole(user, select.value);
     });
-    el.kbInternal.addEventListener('change', () => {
-      if (el.kbInternal.checked && state.adminRequired && !state.adminAuthed) {
-        el.kbInternal.checked = false;
-        state.kbIncludeInternal = false;
-        openAdminLogin('internal');
+    el.userBody.addEventListener('click', (e) => {
+      const reset = e.target.closest('[data-user-reset]');
+      if (reset) {
+        const user = state.users.find(item => item.id === Number(reset.dataset.userReset));
+        if (user) openUserDialog('reset', user);
         return;
       }
+      const toggle = e.target.closest('[data-user-toggle]');
+      if (toggle) {
+        const user = state.users.find(item => item.id === Number(toggle.dataset.userToggle));
+        if (user) toggleUser(user);
+      }
+    });
+    el.kbInternal.addEventListener('change', () => {
       state.kbIncludeInternal = el.kbInternal.checked;
       loadKnowledge({ quiet: true });
     });
@@ -4202,9 +4517,10 @@
       if (e.key === 'Escape') {
         if (el.evidence.open) return;
         if (el.lightbox.open) return;
-        if (el.kbIngestDialog.open || el.adminDialog.open) return;
+        if (el.kbIngestDialog.open || el.userDialog.open) return;
         if (state.artifactOpen) { closeArtifact(); return; }
         if (state.view === 'knowledge') { closeKnowledge(); return; }
+        if (state.view === 'users') { closeUsers(); return; }
         closeSidebar();
       }
     });
@@ -4218,19 +4534,8 @@
 
   function init() {
     initTheme();
-    createDemo();
     bindEvents();
-    el.kbCount.textContent = `${D.KNOWLEDGE.length} 条`;
-    renderKnowledge();
-    refreshAdminStatus();
-    loadKnowledge({ quiet: true });
-    renderSidebar();
-    renderChat();
-    refreshComposer();
-    refreshTopbar();
-    el.artifact.hidden = true;
-    autoGrow();
-    focusComposer();
+    bootAuth();
   }
 
   init();

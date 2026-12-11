@@ -6,6 +6,7 @@ from uuid import uuid4
 import pytest
 from fastapi.testclient import TestClient
 
+from app.auth import AuthStore
 from app.knowledge.ingest import KnowledgeError, KnowledgeService, chunk_text, validate_meta
 from app.knowledge.store import KnowledgeStore
 from app.server import app
@@ -32,6 +33,20 @@ def service(tmp_path):
     svc = KnowledgeService(store, tmp_path / "files")
     yield svc
     store.close()
+
+
+@pytest.fixture
+def admin_client(tmp_path, monkeypatch):
+    import app.server as server
+
+    auth_store = AuthStore(tmp_path / "auth.db")
+    auth_store.ensure_admin("admin", "test-pass")
+    monkeypatch.setattr(server, "auth", auth_store)
+    client = TestClient(app)
+    response = client.post("/api/auth/login", json={"username": "admin", "password": "test-pass"})
+    assert response.status_code == 200
+    yield client
+    auth_store.close()
 
 
 def test_chunk_preserves_clause_number():
@@ -96,9 +111,9 @@ def test_ingest_and_delete_doc(service):
     assert service.delete_doc("delete-1") is False
 
 
-def test_api_ingest_search_and_delete():
+def test_api_ingest_search_and_delete(admin_client):
     doc_id = f"api-{uuid4().hex[:10]}"
-    client = TestClient(app)
+    client = admin_client
     text = "5.3 结构长度\n\nDN150 闸阀结构长度按短系列，L280。".encode()
     response = client.post(
         "/api/knowledge/ingest",
@@ -115,10 +130,10 @@ def test_api_ingest_search_and_delete():
         assert client.delete(f"/api/knowledge/docs/{doc_id}").status_code == 200
 
 
-def test_api_rejects_missing_sensitivity():
+def test_api_rejects_missing_sensitivity(admin_client):
     bad = meta(f"bad-{uuid4().hex[:8]}")
     bad.pop("sensitivity")
-    response = TestClient(app).post(
+    response = admin_client.post(
         "/api/knowledge/ingest",
         files={"file": ("bad.md", b"5.3 test", "text/markdown")},
         data={"meta": json.dumps(bad, ensure_ascii=False)},
@@ -132,27 +147,36 @@ def test_api_search_rejects_empty_query():
     assert response.status_code == 422
 
 
-def test_admin_status_and_protected_ingest(monkeypatch):
+def test_admin_status_and_protected_ingest(tmp_path, monkeypatch):
     import app.server as server
 
-    monkeypatch.setattr(server, "ADMIN_TOKEN", "secret")
-    client = TestClient(app)
-    assert client.get("/api/knowledge/admin/status").json() == {"required": True, "authenticated": False}
-    assert client.get(
-        "/api/knowledge/admin/status", headers={"X-Admin-Token": "secret"}
-    ).json()["authenticated"] is True
+    auth_store = AuthStore(tmp_path / "auth.db")
+    auth_store.ensure_admin("admin", "test-pass")
+    monkeypatch.setattr(server, "auth", auth_store)
+    anon = TestClient(app)
+    assert anon.get("/api/knowledge/admin/status").json() == {
+        "required": True,
+        "authenticated": False,
+        "role": None,
+    }
+
+    admin = TestClient(app)
+    assert admin.post(
+        "/api/auth/login", json={"username": "admin", "password": "test-pass"}
+    ).status_code == 200
+    status = admin.get("/api/knowledge/admin/status").json()
+    assert status["authenticated"] is True
+    assert status["role"] == "admin"
 
     doc_id = f"admin-{uuid4().hex[:8]}"
     payload = {
         "files": {"file": ("admin.md", "5.3 结构长度\nL280".encode(), "text/markdown")},
         "data": {"meta": json.dumps(meta(doc_id), ensure_ascii=False)},
     }
-    assert client.post("/api/knowledge/ingest", **payload).status_code == 401
-    response = client.post("/api/knowledge/ingest", headers={"X-Admin-Token": "secret"}, **payload)
-    assert response.status_code == 201
-    assert client.delete(
-        f"/api/knowledge/docs/{doc_id}", headers={"X-Admin-Token": "secret"}
-    ).status_code == 200
+    assert anon.post("/api/knowledge/ingest", **payload).status_code == 401
+    assert admin.post("/api/knowledge/ingest", **payload).status_code == 201
+    assert admin.delete(f"/api/knowledge/docs/{doc_id}").status_code == 200
+    auth_store.close()
 
 
 def test_validate_meta_normalizes_tags():

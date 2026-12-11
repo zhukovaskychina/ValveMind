@@ -93,8 +93,10 @@ export VALVEMIND_LLM_MODEL=gpt-4o-mini
 - 标准/工艺规则入库：`POST /api/knowledge/ingest`，接受 PDF/TXT/MD + 元数据，按条款切分后写入 SQLite FTS5。
 - 检索：`POST /api/knowledge/search`，按条款与元数据过滤；公开检索默认排除 `sensitivity=internal`。
 - 管理：`GET /api/knowledge/docs`、`GET /api/knowledge/docs/{doc_id}`、`DELETE /api/knowledge/docs/{doc_id}`；前端“知识库”页可直接上传和检索。
-- 管理令牌：设置 `VALVEMIND_ADMIN_TOKEN` 后，上传、删除和内部文档需要 `X-Admin-Token`；前端知识库页提供“管理员登录”，令牌只保存在当前标签页的 `sessionStorage`。
-- 数据位置：`outputs/knowledge.db` 与 `outputs/knowledge/`（已忽略）；首次启动会 seed 演示条目，`VALVEMIND_SEED_KNOWLEDGE=0` 可关闭。
+- 登录：首次启动创建管理员账号，`VALVEMIND_ADMIN_USER` / `VALVEMIND_ADMIN_PASSWORD` 可配置（默认 `admin` / `valvemind`，仅适合本地演示，部署前务必修改）。会话使用 HttpOnly Cookie，默认 12 小时，可由 `VALVEMIND_SESSION_HOURS` 调整。
+- 用户管理：管理员可在“用户管理”页新建账号、调整角色（管理员 / 工程师 / 只读）、禁用账号和重置密码；禁用或重置密码会立即失效该用户会话。
+- 自动化兼容：仍可用 `VALVEMIND_ADMIN_TOKEN` + `X-Admin-Token` 调用管理接口，适合脚本和 CI。
+- 数据位置：`outputs/knowledge.db`、`outputs/auth.db` 与 `outputs/knowledge/`（已忽略）；首次启动会 seed 演示条目，`VALVEMIND_SEED_KNOWLEDGE=0` 可关闭。
 - 自定义图（沙箱执行用户/Agent 生成代码）：v1.1 计划，v1 未启用；案例检索仍为演示数据。
 
 ## 外发合规
