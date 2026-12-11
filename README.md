@@ -19,7 +19,13 @@
   <img src="docs/images/valvemind-mobile.png" alt="移动端水力结果" width="200">
 </p>
 
-> 截图使用内置合成示例图纸和 Mock CFD 数据，不含厂商或客户图纸；桌面、移动端和深色模式均已适配。
+| 登录工作台 | 用户管理 |
+| --- | --- |
+| ![登录页](docs/images/valvemind-login.png) | ![用户管理](docs/images/valvemind-users.png) |
+
+![知识库管理](docs/images/valvemind-knowledge.png)
+
+> 截图使用内置合成示例图纸和 Mock CFD 数据，不含厂商或客户图纸；桌面、移动端和深色模式均已适配。登录页与用户管理为管理员视角，默认演示账号 `admin` / `valvemind` 仅用于本地。
 
 ## 架构
 
