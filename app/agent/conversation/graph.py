@@ -5,6 +5,7 @@ from langgraph.graph import END, StateGraph
 from app.agent.conversation.router import route
 from app.agent.conversation.state import ConversationState
 from app.agent.events import event
+from app.agent.knowledge_rag import answer_question
 
 
 def _message_text(item) -> str:
@@ -36,7 +37,7 @@ def _with_event(state: dict, action: str, title: str, body: str = "") -> list[di
     return events
 
 
-def build_conversation_graph(checkpointer, run_service):
+def build_conversation_graph(checkpointer, run_service, knowledge=None):
     graph = StateGraph(ConversationState)
 
     def router(state: dict) -> dict:
@@ -55,6 +56,26 @@ def build_conversation_graph(checkpointer, run_service):
             "active_run_id": run_id,
             "last_action": state.get("intent", "start_cfd"),
             "events": _with_event(state, "start_run", "已入队 CFD 任务"),
+        }
+
+    def retrieve_knowledge(state: dict) -> dict:
+        if knowledge is None:
+            return {
+                "knowledge_answer": "知识库未接入。",
+                "knowledge_hits": [],
+                "last_action": "ask_knowledge",
+                "events": _with_event(state, "retrieve_knowledge", "知识库未接入"),
+            }
+        query = _last_text(state.get("messages", []))
+        try:
+            result = answer_question(knowledge.search, query)
+        except Exception as exc:
+            result = {"answer": f"知识库检索失败：{exc}", "hits": []}
+        return {
+            "knowledge_answer": result["answer"],
+            "knowledge_hits": result.get("hits", []),
+            "last_action": "ask_knowledge",
+            "events": _with_event(state, "retrieve_knowledge", "检索知识库"),
         }
 
     def answer(state: dict) -> dict:
@@ -83,6 +104,7 @@ def build_conversation_graph(checkpointer, run_service):
 
     graph.add_node("router", router)
     graph.add_node("start_run", start_run)
+    graph.add_node("retrieve_knowledge", retrieve_knowledge)
     graph.add_node("answer", answer)
     graph.add_node("clarify", clarify)
     graph.add_node("review", review)
@@ -99,8 +121,9 @@ def build_conversation_graph(checkpointer, run_service):
             "confirm_process": "review",
             "custom_plot": "answer",
             "export": "export",
+            "ask_knowledge": "retrieve_knowledge",
         },
     )
-    for node in ("start_run", "answer", "clarify", "review", "export"):
+    for node in ("start_run", "retrieve_knowledge", "answer", "clarify", "review", "export"):
         graph.add_edge(node, END)
     return graph.compile(checkpointer=checkpointer)

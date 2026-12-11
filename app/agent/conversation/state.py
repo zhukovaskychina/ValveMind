@@ -14,5 +14,7 @@ class ConversationState(TypedDict, total=False):
     pending: dict | None
     last_report: dict | None
     last_action: str | None
+    knowledge_answer: str | None
+    knowledge_hits: list[dict]
     events: list[dict]
     error: str | None

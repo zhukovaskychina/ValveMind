@@ -6,8 +6,17 @@ from dataclasses import dataclass, field
 from typing import Literal
 
 IntentKind = Literal[
-    "answer", "clarify", "start_cfd", "rerun", "confirm_process", "custom_plot", "export"
+    "answer",
+    "clarify",
+    "start_cfd",
+    "rerun",
+    "confirm_process",
+    "custom_plot",
+    "export",
+    "ask_knowledge",
 ]
+
+_KNOWLEDGE_RE = re.compile(r"(标准|条款|规范|GB/T|JB/T|API|ASME|热处理依据|无损依据)", re.IGNORECASE)
 
 _FLOW_RE = re.compile(r"(\d+(?:\.\d+)?)\s*(?:方|m3/h|m³/h|m\^3/h)", re.IGNORECASE)
 _PRESSURE_RE = re.compile(r"(\d+(?:\.\d+)?)\s*MPa", re.IGNORECASE)
@@ -47,6 +56,8 @@ def _rule_intent(text: str) -> Intent:
         return Intent("confirm_process", params, text)
     if "导出" in text:
         return Intent("export", params, text)
+    if _KNOWLEDGE_RE.search(text):
+        return Intent("ask_knowledge", params, text)
     if "画" in text or "图" in text:
         return Intent("custom_plot", params, text)
     if "算" in text or "分析" in text or "cfd" in lowered:
@@ -70,8 +81,8 @@ def route(text: str, report: dict | None = None, client=None) -> Intent:
                     "role": "system",
                     "content": (
                         "Classify the user's intent as one of: answer, clarify, start_cfd, "
-                        "rerun, confirm_process, custom_plot, export. Return JSON with "
-                        "kind, params, text. Never invent parameters."
+                        "rerun, confirm_process, custom_plot, export, ask_knowledge. Return "
+                        "JSON with kind, params, text. Never invent parameters."
                     ),
                 },
                 {"role": "user", "content": text},
