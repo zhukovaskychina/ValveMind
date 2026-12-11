@@ -14,6 +14,27 @@ def test_parse_json_output_variants():
     assert parse_json_output("not json") is None
 
 
+def test_parse_json_output_repairs_when_json_repair_available(monkeypatch):
+    import sys
+    import types
+
+    repaired = {"dimensions": [{"nominal_mm": "Ø250.0"}]}
+    fake = types.ModuleType("json_repair")
+    fake.loads = lambda text: repaired
+    monkeypatch.setitem(sys.modules, "json_repair", fake)
+
+    raw = '{"dimensions": [{"nominal_mm": Ø250.0}]}'
+    assert parse_json_output(raw) == repaired
+
+
+def test_parse_json_output_without_json_repair_returns_none(monkeypatch):
+    import sys
+
+    monkeypatch.setitem(sys.modules, "json_repair", None)
+    raw = '{"dimensions": [{"nominal_mm": Ø250.0}]}'
+    assert parse_json_output(raw) is None
+
+
 def test_field_accuracy_normalizes():
     pred = {"valve": {"dn": 150, "pn": "16"}}
     gt = {"valve": {"dn": 150, "pn": 16}}

@@ -48,13 +48,24 @@ def parse_json_output(text: str) -> dict | None:
             pass
     start = text.find("{")
     end = text.rfind("}")
-    if start != -1 and end > start:
+    braced = text[start : end + 1] if start != -1 and end > start else None
+    if braced:
         try:
-            value = json.loads(text[start : end + 1])
+            value = json.loads(braced)
             return value if isinstance(value, dict) else None
         except json.JSONDecodeError:
             pass
-    return None
+    try:
+        import json_repair
+    except ImportError:
+        return None
+    if json_repair is None:
+        return None
+    try:
+        value = json_repair.loads(braced or text)
+    except Exception:
+        return None
+    return value if isinstance(value, dict) else None
 
 
 def field_value(data: dict | None, dotted: str) -> Any:

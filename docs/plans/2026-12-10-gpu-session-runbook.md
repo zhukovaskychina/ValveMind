@@ -1,9 +1,33 @@
 # ValveMind GPU 会话运行手册
 
 - 日期：2026-12-10
-- 状态：**本地准备完成，GPU 尚未开机**
-- 目标：在 AutoDL RTX 4090D 24GB 上完成 LoRA 冒烟、正式训练、基座 vs LoRA 评测
+- 状态：**2026-12-11 实机开机：冒烟通过，正式训练进行中**
+- 目标：在 AutoDL 上完成 LoRA 冒烟、正式训练、基座 vs LoRA 评测
 - 主计划：`docs/plans/2026-12-10-valvemind-lora-demo.md`
+
+## 0. 2026-12-11 实机修正（RTX 5090 32GB）
+
+实际机器为 RTX 5090 32GB（Blackwell），镜像自带 PyTorch 2.12+cu130，
+无需安装 4090D 时代的 cu121 torch。以下四点与初版假设不同：
+
+1. **ms-swift 4.6.2 的 YAML 用法**：配置必须作为第一个位置参数
+   `swift sft configs/xxx.yaml`；`--config xxx.yaml` 会被静默忽略。
+   `run_train.sh` 已修正。
+2. **`train_type` 改名 `tuner_type`**，否则
+   `ValueError: remaining_argv: ['--train_type', 'lora']`。
+3. **依赖矩阵**：ms-swift 4.6.2 需要 `datasets<4.8.5` 且其补丁依赖
+   `datasets.features.Json`（4.8.4 有，4.1–4.7 没有），而带 Json 的
+   datasets 4.8.4 要求 `huggingface_hub<2`，因此 transformers 必须用
+   4.57.x 而不是 5.x（Qwen3-VL 在 4.57 已支持）。可用组合：
+   `transformers==4.57.6 datasets==4.8.4 huggingface_hub<2`。
+4. **max_length 要用 8192**：合成图 2400×1600，Qwen3-VL 单图约 3750
+   token，加上提示词与 GT 超过 4096，所有样本都会触发 MaxLengthError，
+   表象是 `Failed to retrieve the dataset`。
+
+另外：远端无 CJK 字体时从清华镜像装 `fonts-noto-cjk` 的 deb 解压即可；
+合成图可在远端按同一 seed 重新生成（`gen_dataset`），不必上传 200MB
+图片；JSONL 重建 SFT 时务必带 `--image-root /root/autodl-tmp/valvemind`，
+且不要在重建后再次上传本地的相对路径 JSONL。
 
 ## 1. 已准备好的本地产物
 
