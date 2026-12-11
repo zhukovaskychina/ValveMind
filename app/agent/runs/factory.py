@@ -200,7 +200,7 @@ def _solver_info(solver, fake: bool) -> CfdSolverInfo:
     )
 
 
-def build_assemble_report(request: AnalyzeRequest, intake: dict, fake: bool):
+def build_assemble_report(request: AnalyzeRequest, default_intake: dict, fake: bool):
     def assemble_report(
         *,
         job_id,
@@ -211,7 +211,9 @@ def build_assemble_report(request: AnalyzeRequest, intake: dict, fake: bool):
         results,
         images,
         cfd,
+        intake: dict | None = None,
     ) -> dict:
+        intake = intake or default_intake
         conditions = request.conditions
         results_model = (
             results if isinstance(results, CfdResults) else CfdResults(**results)

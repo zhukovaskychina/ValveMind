@@ -12,7 +12,9 @@ from app.agent.events import event
 class CfdState(TypedDict, total=False):
     job_id: str
     run_id: str
+    base_dir: str
     params: dict
+    intake: dict
     drawing: dict
     conditions: dict
     geometry: dict
@@ -83,7 +85,8 @@ def _converged(solver) -> bool:
 
 
 def _out_dir(state: dict, branch: str) -> Path:
-    return Path("outputs/jobs") / state.get("job_id", "job") / state.get("run_id", "run") / branch
+    base = Path(state.get("base_dir") or "outputs/jobs")
+    return base / state.get("job_id", "job") / state.get("run_id", "run") / branch
 
 
 def build_cfd_graph(tools: CfdTools, checkpointer):
@@ -238,6 +241,7 @@ def build_cfd_graph(tools: CfdTools, checkpointer):
         value = tools.assemble_report(
             job_id=state.get("job_id"),
             run_id=state.get("run_id"),
+            intake=state.get("intake", {}),
             geometry=state.get("geometry"),
             mesh=state.get("mesh"),
             solver=state.get("user_solver"),

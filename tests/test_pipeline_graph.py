@@ -1,0 +1,28 @@
+from pathlib import Path
+
+from app.agent.runs.pipeline import build_full_pipeline
+from app.jobs.store import JobStore
+from app.params import AnalyzeRequest
+
+
+def test_pipeline_runs_intake_then_cfd_and_writes_report(tmp_path, monkeypatch):
+    monkeypatch.setenv("VALVEMIND_FAKE_PIPELINE", "1")
+    store = JobStore(tmp_path / "jobs.db")
+    request = AnalyzeRequest.model_validate_json(
+        Path("app/demo/sample_params.json").read_text(encoding="utf-8")
+    )
+    job_id = store.create(request.model_dump_json(), None)
+    graph = build_full_pipeline(store, tmp_path / "jobs")
+    out = graph.invoke(
+        {
+            "job_id": job_id,
+            "run_id": "r1",
+            "pdf_path": "app/demo/sample.pdf",
+            "request": request.model_dump(mode="json"),
+            "events": [],
+        }
+    )
+    assert out["stage"] == "done"
+    assert out["report"]["cfd"]["solver"]["converged"] is True
+    assert out["report"]["checks"]
+    assert (tmp_path / "jobs" / job_id / "r1" / "report.json").exists()
