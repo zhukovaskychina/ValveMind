@@ -249,9 +249,12 @@ def generate_drawing(
     seed: int,
     template: int,
     scan: bool = False,
+    drawing_no: str | None = None,
 ) -> tuple[Image.Image, DrawingGT]:
     rng = random.Random(seed)
     gt = build_gt(rng, template)
+    if drawing_no is not None:
+        gt = gt.model_copy(update={"drawing_no": drawing_no})
     image = render_drawing(gt, rng, template, scan=scan)
     return image, gt
 

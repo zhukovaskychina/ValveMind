@@ -52,9 +52,9 @@ def build_dataset(
         for index in range(count):
             template = templates[index % len(templates)]
             image_seed = seed + split_index * 100_000 + index
-            image, gt = generate_drawing(image_seed, template, scan=scan)
-            gt = gt.model_copy(
-                update={"drawing_no": f"{prefix}-GV-{index + 1:04d}"}
+            drawing_no = f"{prefix}-GV-{index + 1:04d}"
+            image, gt = generate_drawing(
+                image_seed, template, scan=scan, drawing_no=drawing_no
             )
             suffix = ".jpg" if scan else ".png"
             image_path = out_dir / "images" / split / f"{prefix}-{index + 1:04d}{suffix}"
