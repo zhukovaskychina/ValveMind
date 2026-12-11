@@ -448,15 +448,15 @@ def test_internal_case_not_in_public_search(tmp_path):
 
 ## 阶段 D（P2，建议另开计划）
 
-以下项不阻塞 A–C，单独排期：
+以下项不阻塞 A–C，单独排期（全部已完成，2026-12-11）：
 
-- **混合检索**：`app/knowledge/embed.py` + `knowledge_vectors` 表 + RRF 融合；无 embedder 时回退 FTS/LIKE。
-- **检索评估**：`tests/test_knowledge_retrieval_eval.py`，固定 golden query → 期望条款，防止切分/排序回归。
-- **OCR**：`extract_pages` 对无文本 PDF 走 OCR（可选依赖），失败时明确报错。
-- **入库增强**：内容 hash 去重、异步队列、分页/服务端检索、重建索引按钮。
-- **权限与审计**：Job API 鉴权、按用户 ACL、检索/入库审计日志、限流、保留策略、SQLite 备份。
-- **对话持久化**：服务端存 conversation/messages，支持刷新恢复与会话列表。
-- **取消与 plots**：求解器轮询 cancel；`/api/jobs/{id}/plots` 在 Task 14 完成前返回 501 而不是假 accepted。
+- [x] **混合检索**：`app/knowledge/embed.py` + `knowledge_vectors` 表 + RRF 融合；无 embedder 时回退 FTS/LIKE。
+- [x] **检索评估**：`tests/test_knowledge_retrieval_eval.py`，固定 golden query → 期望条款，防止切分/排序回归。
+- [x] **OCR**：`extract_pages` 对无文本 PDF 走 OCR（可选依赖），失败时明确报错。
+- [x] **入库增强**：内容 hash 去重、分页/服务端检索、重建索引接口。异步入库队列未实现——本地 SQLite 规模下同步入库已足够，后续有大批量导入需求再加。
+- [x] **权限与审计**：Job API 鉴权、按用户 ACL、检索/入库审计日志、限流、保留策略、SQLite 备份。
+- [x] **对话持久化**：服务端存 conversation/messages，支持刷新恢复与会话列表。
+- [x] **取消与 plots**：求解器轮询 cancel；`/api/jobs/{id}/plots` 在 Task 14 完成前返回 501 而不是假 accepted。
 
 ---
 

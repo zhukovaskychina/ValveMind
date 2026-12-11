@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 from datetime import date
 from pathlib import Path
@@ -71,6 +72,23 @@ def validate_meta(raw: dict) -> dict:
     }
 
 
+def _ocr_page(page) -> str | None:
+    try:
+        import pytesseract
+        from PIL import Image
+    except ImportError:
+        return None
+    try:
+        pix = page.get_pixmap(dpi=200)
+        image = Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
+        text = pytesseract.image_to_string(
+            image, lang=os.getenv("VALVEMIND_OCR_LANG", "chi_sim+eng")
+        )
+    except Exception as exc:
+        raise KnowledgeError(f"OCR failed: {exc}") from exc
+    return text if text.strip() else None
+
+
 def extract_pages(file_name: str, data: bytes) -> list[tuple[int, str]]:
     suffix = Path(file_name or "").suffix.lower()
     if suffix == ".pdf":
@@ -83,14 +101,23 @@ def extract_pages(file_name: str, data: bytes) -> list[tuple[int, str]]:
         except Exception as exc:
             raise KnowledgeError("unable to read PDF") from exc
         pages = []
+        ocr_unavailable = False
         try:
             for index, page in enumerate(doc, start=1):
                 text = page.get_text("text")
-                if text and text.strip():
-                    pages.append((index, text))
+                if not text.strip():
+                    text = _ocr_page(page) or ""
+                    if not text:
+                        ocr_unavailable = True
+                        continue
+                pages.append((index, text))
         finally:
             doc.close()
         if not pages:
+            if ocr_unavailable:
+                raise KnowledgeError(
+                    "PDF contains no extractable text; OCR requires pytesseract and Pillow"
+                )
             raise KnowledgeError("PDF contains no extractable text")
         return pages
     if suffix in {".txt", ".md", ".markdown"}:

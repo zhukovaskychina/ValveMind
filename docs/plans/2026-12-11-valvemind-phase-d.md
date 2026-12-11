@@ -65,6 +65,7 @@
 - `KnowledgeStore.list_docs(include_internal=False, offset=0, limit=None, query=None)` 支持分页与服务端过滤。
 - `POST /api/knowledge/rebuild`（admin）调用 `store._rebuild_fts()` 并返回条目数。
 - `GET /api/knowledge/docs` 支持 `offset/limit/q` 参数（默认保持现状）。
+- 补充：`extract_pages` 对无文本 PDF 尝试 OCR（可选依赖 pytesseract + Pillow）；未安装或识别失败时给出明确错误。
 
 ---
 
