@@ -1,9 +1,7 @@
 import time
 from pathlib import Path
 
-from fastapi.testclient import TestClient
-
-from app.server import app
+from tests.support import login_client
 
 PARAMS = Path("app/demo/sample_params.json").read_text(encoding="utf-8")
 PDF = Path("app/demo/sample.pdf").read_bytes()
@@ -11,7 +9,7 @@ PDF = Path("app/demo/sample.pdf").read_bytes()
 
 def test_post_run_full_kind_runs_pipeline(monkeypatch):
     monkeypatch.setenv("VALVEMIND_FAKE_PIPELINE", "1")
-    client = TestClient(app)
+    client = login_client(monkeypatch)
     job = client.post(
         "/api/jobs",
         files={"file": ("sample.pdf", PDF, "application/pdf")},

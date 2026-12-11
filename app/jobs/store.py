@@ -33,6 +33,7 @@ class Job:
     latest_success_run_id: str | None
     created_at: str
     updated_at: str
+    owner_id: int | None = None
 
 
 _JOB_FIELDS = {
@@ -81,6 +82,7 @@ class JobStore:
                 error TEXT,
                 current_run_id TEXT,
                 latest_success_run_id TEXT,
+                owner_id INTEGER,
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL
             );
@@ -133,9 +135,17 @@ class JobStore:
             CREATE INDEX IF NOT EXISTS idx_runs_job ON runs(job_id, created_at);
             """
         )
+        columns = {
+            row["name"] for row in self._conn.execute("PRAGMA table_info(jobs)")
+        }
+        if "owner_id" not in columns:
+            self._conn.execute("ALTER TABLE jobs ADD COLUMN owner_id INTEGER")
+            self._conn.commit()
 
     @_locked
-    def create(self, request_json: str, file_path: str | None) -> str:
+    def create(
+        self, request_json: str, file_path: str | None, owner_id: int | None = None
+    ) -> str:
         job_id = uuid4().hex
         now = _now()
         with self._conn:
@@ -144,10 +154,10 @@ class JobStore:
                 INSERT INTO jobs
                 (id, status, stage, progress, request_json, file_path,
                  result_path, error, current_run_id, latest_success_run_id,
-                 created_at, updated_at)
-                VALUES (?, 'queued', 'queued', 0, ?, ?, NULL, NULL, NULL, NULL, ?, ?)
+                 owner_id, created_at, updated_at)
+                VALUES (?, 'queued', 'queued', 0, ?, ?, NULL, NULL, NULL, NULL, ?, ?, ?)
                 """,
-                (job_id, request_json, file_path, now, now),
+                (job_id, request_json, file_path, owner_id, now, now),
             )
         return job_id
 
@@ -170,10 +180,16 @@ class JobStore:
             )
 
     @_locked
-    def list(self) -> list[Job]:
-        rows = self._conn.execute(
-            "SELECT * FROM jobs ORDER BY created_at DESC"
-        ).fetchall()
+    def list(self, owner_id: int | None = None) -> list[Job]:
+        if owner_id is None:
+            rows = self._conn.execute(
+                "SELECT * FROM jobs ORDER BY created_at DESC"
+            ).fetchall()
+        else:
+            rows = self._conn.execute(
+                "SELECT * FROM jobs WHERE owner_id = ? ORDER BY created_at DESC",
+                (owner_id,),
+            ).fetchall()
         return [Job(**dict(row)) for row in rows]
 
     @_locked
