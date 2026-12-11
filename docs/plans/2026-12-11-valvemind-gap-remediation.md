@@ -442,7 +442,7 @@ def test_internal_case_not_in_public_search(tmp_path):
 - 成功完成 `full` 且 `verdict.state in {feasible, infeasible}` 时自动 `upsert` 案例卡；内部任务需显式 `sensitivity=internal`。
 - UI 案例 tab 改为 API 数据；无 API 时保留现有 `D.CASES` 演示并标注“本地演示”。
 
-- [ ] **Step 1–5:** 失败 → 实现 → 通过 → 提交 `feat(valvemind): expose case memory and surface it in the ui`
+- [x] **Step 1–5:** 失败 → 实现 → 通过 → 提交 `feat(valvemind): expose case memory and surface it in the ui`
 
 ---
 
