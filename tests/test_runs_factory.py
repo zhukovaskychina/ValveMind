@@ -19,6 +19,38 @@ def test_intake_tools_use_request_drawing_data(tmp_path):
     assert result.drawing_data.drawing_no == request().drawing_data.drawing_no
 
 
+def test_intake_tools_select_vlm_extractor(tmp_path, monkeypatch):
+    import app.agent.runs.factory as factory
+
+    monkeypatch.setenv("VALVEMIND_EXTRACTOR", "vlm")
+    calls = {}
+
+    class FakeVlm:
+        def extract(self, page):
+            calls["page"] = page
+            return None
+
+    def fake_builder(fallback):
+        calls["fallback"] = fallback
+        return FakeVlm()
+
+    monkeypatch.setattr(factory, "build_vlm_extractor_from_env", fake_builder)
+    tools = factory.build_intake_tools(request(), tmp_path)
+    assert tools.extract(Path("page.png")) is None
+    assert calls["page"] == Path("page.png")
+    assert calls["fallback"] == request().drawing_data
+
+
+def test_intake_tools_reject_unknown_extractor_mode(tmp_path, monkeypatch):
+    import pytest
+
+    import app.agent.runs.factory as factory
+
+    monkeypatch.setenv("VALVEMIND_EXTRACTOR", "unknown")
+    with pytest.raises(ValueError, match="VALVEMIND_EXTRACTOR"):
+        factory.build_intake_tools(request(), tmp_path)
+
+
 def test_cfd_tools_default_to_real_solver(tmp_path):
     import os
 

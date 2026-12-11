@@ -12,7 +12,7 @@ from app.agent.runs.factory import (
 )
 from app.agent.runs.intake_graph import build_intake_graph
 from app.jobs.store import JobStore
-from app.params import AnalyzeRequest, Conditions
+from app.params import AnalyzeRequest, Conditions, DrawingData
 
 
 def _apply_params(
@@ -72,6 +72,12 @@ class PipelineGraph:
             },
             config,
         )
+
+        extraction = intake_state.get("extraction")
+        if extraction:
+            request = request.model_copy(
+                update={"drawing_data": DrawingData.model_validate(extraction)}
+            )
 
         cfd_tools = build_cfd_tools(
             request,

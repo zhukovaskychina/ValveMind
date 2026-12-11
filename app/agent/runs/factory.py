@@ -21,6 +21,7 @@ from app.engine.cfd.post import characteristic_depth_mm, postprocess
 from app.engine.cfd.result_card import build_result_card
 from app.engine.cfd.solver import SolverInfo, run_solver
 from app.engine.extract import MockExtractor
+from app.engine.vlm import build_vlm_extractor_from_env
 from app.engine.pdf import render_first_page
 from app.engine.process.engine import analyze_process
 from app.llm.client import build_client_from_env
@@ -43,15 +44,25 @@ def fake_pipeline_enabled() -> bool:
     return os.getenv("VALVEMIND_FAKE_PIPELINE", "") not in ("", "0", "false", "False")
 
 
+def _build_extractor(request: AnalyzeRequest):
+    mode = os.getenv("VALVEMIND_EXTRACTOR", "mock").strip().lower() or "mock"
+    if mode == "mock":
+        return MockExtractor(request.drawing_data)
+    if mode == "vlm":
+        return build_vlm_extractor_from_env(request.drawing_data)
+    raise ValueError(f"unknown VALVEMIND_EXTRACTOR: {mode}")
+
+
 def build_intake_tools(request: AnalyzeRequest, out_dir: str | Path) -> IntakeTools:
     out_dir = Path(out_dir)
+    extractor = _build_extractor(request)
 
     def convert(pdf_path: str) -> Path:
         return render_first_page(pdf_path, out_dir)
 
     return IntakeTools(
         convert=convert,
-        extract=lambda page: MockExtractor(request.drawing_data).extract(page),
+        extract=extractor.extract,
         check=run_checks,
         process=lambda drawing: analyze_process(drawing, request.process),
     )
