@@ -67,7 +67,27 @@ JSON，`valvemind/metrics.parse_json_output` 增加了可选的 `json_repair`
 
 结果待评测完成后补：`outputs/eval-{test,hard,real}-{base,lora}/summary.json`。
 
-## 6. 变更文件（未提交，按约定留在工作区）
+## 6. 图号数据 bug 与重训（2026-12-11 15:30）
+
+评测中发现图号字段准确率 0%（基座与 LoRA 都是），裁图核对标题栏后确认
+是数据生成 bug：
+
+- `scripts/gen_dataset.py` 先生成图片再改写 GT 图号：
+  `generate_drawing()` 渲染时标题栏印 `GV-2026-5242`，
+  之后 `gt.model_copy(update={"drawing_no": "TE-GV-0001"})` 只改了标签。
+- 图文不一致导致模型永远学不会图号，只能输出训练集前缀（`TR-GV-xxxx`）。
+
+修复（TDD，两个测试先红后绿）：
+
+- `valvemind/generator.py`：`generate_drawing(..., drawing_no=None)`
+  在渲染前覆盖 GT 图号。
+- `scripts/gen_dataset.py`：按 split 生成 `TR/DV/TE/HD-GV-xxxx`
+  并作为参数传入，不再事后改写。
+- 重新生成数据（errors=0），裁图确认新标题栏为 `TE-GV-0001`，与 GT 一致。
+- 旧模型的评测停止（基座 test 结果保留在 `eval-test-base-v1/`，基座不变），
+  用修复后的数据重训，之后重跑 test-LoRA、hard 与真实图纸评测。
+
+## 7. 变更文件（未提交，按约定留在工作区）
 
 - `scripts/run_train.sh`：YAML 改为位置参数；首次 loss 等待放宽到 5 分钟
 - `configs/*.yaml`：`tuner_type`、`max_length: 8192`
