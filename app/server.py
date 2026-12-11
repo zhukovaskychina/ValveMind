@@ -20,6 +20,7 @@ from app.agent.runs.pipeline import build_full_pipeline
 from app.agent.runs.review_graph import build_review_graph
 from app.agent.service import RunService
 from app.audit import AuditStore
+from app.conversations import ConversationStore
 from app.ratelimit import RateLimiter
 from app.jobs.store import JobStore
 from app.knowledge import KnowledgeError, KnowledgeService, KnowledgeStore
@@ -38,6 +39,7 @@ KNOWLEDGE_DIR = Path(os.getenv("VALVEMIND_KNOWLEDGE_DIR", "outputs/knowledge"))
 AUTH_DB = Path(os.getenv("VALVEMIND_AUTH_DB", "outputs/auth.db"))
 CASE_DB = Path(os.getenv("VALVEMIND_CASE_DB", "outputs/cases.db"))
 AUDIT_DB = Path(os.getenv("VALVEMIND_AUDIT_DB", "outputs/audit.db"))
+CONVERSATION_DB = Path(os.getenv("VALVEMIND_CONVERSATION_DB", "outputs/conversations.db"))
 ADMIN_TOKEN = os.getenv("VALVEMIND_ADMIN_TOKEN", "").strip()
 SESSION_HOURS = int(os.getenv("VALVEMIND_SESSION_HOURS", "12"))
 COOKIE_SECURE = os.getenv("VALVEMIND_SECURE_COOKIES", "0").strip().lower() in {"1", "true", "yes"}
@@ -46,6 +48,7 @@ ADMIN_PASSWORD = os.getenv("VALVEMIND_ADMIN_PASSWORD", "valvemind")
 
 store = JobStore(DB_PATH)
 case_store = CaseStore(CASE_DB)
+conversations = ConversationStore(CONVERSATION_DB)
 runs = RunService(
     store,
     checkpointer=None,
@@ -654,6 +657,70 @@ def search_cases(payload: dict = Body(...),) -> dict:
     if not isinstance(filters, dict):
         raise HTTPException(status_code=422, detail="filters must be an object")
     return {"cases": case_store.search(query, filters=filters, k=k, public_only=True)}
+
+
+def _conversation_owner(user: dict) -> int | None:
+    return None if user["role"] == "admin" else user["id"]
+
+
+@app.get("/api/conversations")
+def list_conversations(request: Request) -> dict:
+    user = _require_user(request)
+    return {
+        "conversations": conversations.list(owner_id=_conversation_owner(user))
+    }
+
+
+@app.post("/api/conversations", status_code=201)
+def create_conversation(request: Request, payload: dict = Body(...)) -> dict:
+    user = _require_user(request)
+    title = str(payload.get("title") or "新对话").strip()[:120] or "新对话"
+    return conversations.create(owner_id=user["id"], title=title)
+
+
+@app.get("/api/conversations/{conversation_id}")
+def get_conversation(conversation_id: str, request: Request) -> dict:
+    user = _require_user(request)
+    conversation = conversations.get(
+        conversation_id, owner_id=_conversation_owner(user)
+    )
+    if conversation is None:
+        raise HTTPException(status_code=404, detail="conversation not found")
+    return conversation
+
+
+@app.post("/api/conversations/{conversation_id}/messages")
+def append_conversation_message(
+    conversation_id: str, request: Request, payload: dict = Body(...)
+) -> dict:
+    user = _require_user(request)
+    existing = conversations.get(
+        conversation_id, owner_id=_conversation_owner(user)
+    )
+    if existing is None:
+        raise HTTPException(status_code=404, detail="conversation not found")
+    role = str(payload.get("role", "")).strip()
+    text = str(payload.get("text", ""))
+    if role not in ("user", "assistant"):
+        raise HTTPException(status_code=422, detail="role must be user or assistant")
+    if not text:
+        raise HTTPException(status_code=422, detail="text is required")
+    meta = payload.get("meta")
+    if meta is not None and not isinstance(meta, dict):
+        raise HTTPException(status_code=422, detail="meta must be an object")
+    return conversations.append_message(conversation_id, role, text, meta=meta)
+
+
+@app.delete("/api/conversations/{conversation_id}")
+def delete_conversation(conversation_id: str, request: Request) -> dict:
+    user = _require_user(request)
+    existing = conversations.get(
+        conversation_id, owner_id=_conversation_owner(user)
+    )
+    if existing is None:
+        raise HTTPException(status_code=404, detail="conversation not found")
+    conversations.delete(conversation_id)
+    return {"ok": True}
 
 
 app.mount(

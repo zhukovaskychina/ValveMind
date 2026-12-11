@@ -145,6 +145,34 @@ export function createApi(fetchImpl = (...args) => fetch(...args)) {
         body: JSON.stringify(caseCard ? { case: caseCard, k } : { query, filters, k }),
       });
     },
+    listConversations() {
+      return request('/api/conversations');
+    },
+    createConversation(title = '新对话') {
+      return request('/api/conversations', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title }),
+      });
+    },
+    getConversation(conversationId) {
+      return request(`/api/conversations/${encodeURIComponent(conversationId)}`);
+    },
+    appendConversationMessage(conversationId, role, text, meta = {}) {
+      return request(
+        `/api/conversations/${encodeURIComponent(conversationId)}/messages`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ role, text, meta }),
+        },
+      );
+    },
+    deleteConversation(conversationId) {
+      return request(`/api/conversations/${encodeURIComponent(conversationId)}`, {
+        method: 'DELETE',
+      });
+    },
     health() {
       return request('/api/health');
     },

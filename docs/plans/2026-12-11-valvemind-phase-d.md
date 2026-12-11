@@ -85,7 +85,7 @@
 
 ## D5 对话持久化
 
-**状态：待实施**
+**状态：已完成（2026-12-11）**
 
 **Files:** `app/conversations/store.py`、`app/server.py`、`app/web/api.js`、`app/web/app.js`
 

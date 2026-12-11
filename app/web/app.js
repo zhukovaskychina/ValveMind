@@ -3008,6 +3008,7 @@
     if (!state.booted) {
       state.booted = true;
       createDemo();
+      restoreConversations();
       renderKnowledge();
       loadKnowledge({ quiet: true });
       renderSidebar();
@@ -3766,15 +3767,100 @@
   }
 
   function addUser(job, text, attachment = null) {
-    job.messages.push({ id: `m-${uid()}`, role: 'user', at: Date.now(), text, attachment });
+    const msg = { id: `m-${uid()}`, role: 'user', at: Date.now(), text, attachment };
+    job.messages.push(msg);
     job.updatedAt = Date.now();
+    persistMessage(job, msg);
   }
 
   function addAssistant(job, text, blocks = []) {
     const msg = { id: `m-${uid()}`, role: 'assistant', at: Date.now(), text, blocks };
     job.messages.push(msg);
     job.updatedAt = Date.now();
+    persistMessage(job, msg);
     return msg;
+  }
+
+  /* ----------------------------- conversation sync ----------------------------- */
+
+  function plainText(html) {
+    return String(html || '')
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  function parseTime(value) {
+    const parsed = Date.parse(value || '');
+    return Number.isFinite(parsed) ? parsed : Date.now();
+  }
+
+  function ensureConversation(job, titleHint = '') {
+    const api = API();
+    if (!api || job.demo) return Promise.resolve(null);
+    if (job.convId) return Promise.resolve(job.convId);
+    if (job._convPromise) return job._convPromise;
+    const title = (job.title && job.title !== '新对话' ? job.title : titleHint || '新对话').slice(0, 120);
+    job._convPromise = api.createConversation(title)
+      .then(conv => { job.convId = conv.id; return conv.id; })
+      .catch(err => { job._convPromise = null; throw err; });
+    return job._convPromise;
+  }
+
+  function persistMessage(job, msg) {
+    if (!API() || job.demo) return;
+    const text = plainText(msg.text);
+    if (!text) return;
+    ensureConversation(job, msg.role === 'user' ? text.slice(0, 40) : '')
+      .then(id => id && API().appendConversationMessage(id, msg.role, text, { at: msg.at }))
+      .catch(() => { /* local thread stays usable without the API */ });
+  }
+
+  function conversationToJob(conv) {
+    return {
+      id: conv.id,
+      convId: conv.id,
+      restored: true,
+      title: conv.title || '新对话',
+      createdAt: parseTime(conv.created_at),
+      updatedAt: parseTime(conv.updated_at),
+      status: 'draft',
+      demo: false,
+      drawing: null,
+      messages: (conv.messages || []).map(m => ({
+        id: `srv-${m.id}`,
+        role: m.role,
+        at: parseTime(m.at),
+        text: m.role === 'user' ? m.text : esc(plainText(m.text))
+      })),
+      report: null,
+      params: null,
+      runs: [],
+      awaitingCfd: false,
+      apiId: null,
+      apiError: null
+    };
+  }
+
+  async function restoreConversations() {
+    const api = API();
+    if (!api || !state.me || state.me.id === 0) return;
+    try {
+      const { conversations } = await api.listConversations();
+      let added = 0;
+      for (const summary of conversations) {
+        if (state.jobs.some(j => j.convId === summary.id)) continue;
+        const conv = await api.getConversation(summary.id);
+        state.jobs.push(conversationToJob(conv));
+        added += 1;
+      }
+      if (added) {
+        renderSidebar();
+        renderChat();
+      }
+    } catch {
+      /* keep the local demo when the API is unavailable */
+    }
   }
 
   /* -------------------------------- actions --------------------------------- */
