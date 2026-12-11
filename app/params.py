@@ -192,6 +192,7 @@ class Narration(_Base):
 class Report(_Base):
     job_id: str
     status: str
+    inputs: dict = Field(default_factory=dict)
     drawing: dict = Field(default_factory=dict)
     extraction: dict = Field(default_factory=dict)
     checks: list[CheckItem] = Field(default_factory=list)

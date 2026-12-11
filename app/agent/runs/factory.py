@@ -232,6 +232,7 @@ def build_assemble_report(request: AnalyzeRequest, default_intake: dict, fake: b
         report = Report(
             job_id=job_id,
             status="done",
+            inputs=request.model_dump(mode="json"),
             drawing=request.drawing_data.model_dump(),
             extraction={
                 "confidence": intake.get("confidence", {}),
