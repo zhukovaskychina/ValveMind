@@ -5,6 +5,8 @@ import math
 import os
 from pathlib import Path
 
+from collections.abc import Callable
+
 import numpy as np
 
 from app.agent.runs.cfd_graph import CfdTools
@@ -275,6 +277,7 @@ def build_cfd_tools(
     *,
     fake: bool = False,
     drawing_path: str | Path | None = None,
+    cancel_check: Callable[[], bool] | None = None,
 ) -> CfdTools:
     job_dir = Path(out_dir)
     conditions = request.conditions
@@ -310,13 +313,17 @@ def build_cfd_tools(
             import_mesh(mesh_dir / "mesh.msh", paths.case_dir)
         return paths
 
+    def solve(case_dir, timeout_s=900):
+        return run_solver(case_dir, timeout_s=timeout_s, cancel_check=cancel_check)
+
     return CfdTools(
         build_geometry=lambda _params: geometry,
         build_mesh=lambda _geom, level: mesh,
         write_case=write_case_tool,
-        run_solver=_fake_solver if fake else run_solver,
+        run_solver=_fake_solver if fake else solve,
         postprocess=_fake_postprocess if fake else _real_postprocess,
         plot_standard=plot_standard,
         assemble_report=build_assemble_report(request, intake, fake),
         supports_reference=geometry.source == "template",
+        cancel_check=cancel_check,
     )

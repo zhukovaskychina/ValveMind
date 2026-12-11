@@ -3,10 +3,18 @@ from __future__ import annotations
 import re
 import shlex
 import subprocess
+import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
 from app.engine.cfd.foam_env import foam_command
+
+POLL_INTERVAL_S = 0.1
+
+
+class SolverCancelled(Exception):
+    pass
 
 
 @dataclass(frozen=True)
@@ -30,7 +38,20 @@ def parse_solver_log(path: Path) -> SolverInfo:
     return SolverInfo(iterations=iterations, converged=False, log_path=path)
 
 
-def run_solver(case_dir: Path, timeout_s: int = 900) -> SolverInfo:
+def _stop(process: subprocess.Popen) -> None:
+    process.terminate()
+    try:
+        process.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait(timeout=5)
+
+
+def run_solver(
+    case_dir: Path,
+    timeout_s: int = 900,
+    cancel_check: Callable[[], bool] | None = None,
+) -> SolverInfo:
     case_dir = Path(case_dir).resolve()
     log_path = case_dir / "log.simpleFoam"
     command = [
@@ -40,17 +61,27 @@ def run_solver(case_dir: Path, timeout_s: int = 900) -> SolverInfo:
     ]
     try:
         with log_path.open("w", encoding="utf-8") as log:
-            subprocess.run(
+            process = subprocess.Popen(
                 command,
                 cwd=case_dir,
                 stdout=log,
                 stderr=subprocess.STDOUT,
-                timeout=timeout_s,
-                check=False,
             )
-    except subprocess.TimeoutExpired:
-        with log_path.open("a", encoding="utf-8") as log:
-            log.write("\nSolver timed out\n")
+            deadline = time.monotonic() + timeout_s
+            try:
+                while process.poll() is None:
+                    if cancel_check is not None and cancel_check():
+                        _stop(process)
+                        log.write("\nSolver cancelled\n")
+                        raise SolverCancelled(f"solver cancelled in {case_dir}")
+                    if time.monotonic() >= deadline:
+                        _stop(process)
+                        log.write("\nSolver timed out\n")
+                        break
+                    time.sleep(POLL_INTERVAL_S)
+            finally:
+                if process.poll() is None:
+                    _stop(process)
     except FileNotFoundError:
         with log_path.open("a", encoding="utf-8") as log:
             log.write("\nbash not found; OpenFOAM environment unavailable\n")

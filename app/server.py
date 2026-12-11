@@ -49,7 +49,11 @@ case_store = CaseStore(CASE_DB)
 runs = RunService(
     store,
     checkpointer=None,
-    graphs={"full": build_full_pipeline(store, OUTPUT_DIR)},
+    graphs={
+        "full": build_full_pipeline(
+            store, OUTPUT_DIR, cancel_check=lambda run_id: runs.is_cancelled(run_id)
+        )
+    },
     output_dir=OUTPUT_DIR,
     cases=case_store,
 )

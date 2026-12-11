@@ -86,6 +86,14 @@ def test_engineer_sees_only_own_jobs(monkeypatch, tmp_path):
     assert len(admin.get("/api/jobs").json()) == 2
 
 
+def test_plots_returns_501_until_implemented(monkeypatch, tmp_path):
+    store = JobStore(tmp_path / "jobs.db")
+    client = login_client(monkeypatch, store, ENGINEER)
+    job_id = create_job(client)
+    response = client.post(f"/api/jobs/{job_id}/plots", json={"kind": "velocity"})
+    assert response.status_code == 501
+
+
 def test_other_engineer_cannot_read_job(monkeypatch, tmp_path):
     store = JobStore(tmp_path / "jobs.db")
     owner = login_client(monkeypatch, store, ENGINEER)

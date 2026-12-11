@@ -127,6 +127,47 @@ def test_internal_case_requires_explicit_sensitivity(tmp_path):
     assert cases.list(public_only=False)[0]["sensitivity"] == "internal"
 
 
+def test_cancel_during_run_marks_run_cancelled(tmp_path):
+    store = JobStore(tmp_path / "jobs.db")
+    job_id = store.create("{}", None)
+
+    class CancellingGraph:
+        def __init__(self):
+            self.service = None
+
+        def invoke(self, state, config=None):
+            self.service.cancel(state["run_id"])
+            return {**state, "events": [], "report": {"status": "done"}}
+
+    graph = CancellingGraph()
+    service = RunService(
+        store, checkpointer=None, graphs={"cfd": graph}, output_dir=tmp_path / "jobs"
+    )
+    graph.service = service
+    run_id = service.enqueue(job_id, "cfd", {})
+    service.run_once(run_id)
+    assert store.get_run(run_id)["status"] == "cancelled"
+    assert service.events(run_id)[-1]["type"] == "cancelled"
+    assert store.get(job_id).status == "cancelled"
+    assert store.get(job_id).result_path is None
+
+
+def test_solver_cancellation_marks_run_cancelled_not_failed(tmp_path):
+    from app.engine.cfd.solver import SolverCancelled
+
+    class AbortingGraph:
+        def invoke(self, state, config=None):
+            raise SolverCancelled("run cancelled")
+
+    store, service, job_id = _new(tmp_path, {"cfd": AbortingGraph()})
+    run_id = service.enqueue(job_id, "cfd", {})
+    service.run_once(run_id)
+    run = store.get_run(run_id)
+    assert run["status"] == "cancelled"
+    assert run["error"] is None
+    assert service.events(run_id)[-1]["type"] == "cancelled"
+
+
 def test_report_is_persisted_and_result_path_updated(tmp_path):
     store, service, job_id = _new(
         tmp_path,

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from pathlib import Path
 
 from app.agent.runs.cfd_graph import build_cfd_graph
@@ -34,9 +35,15 @@ def _apply_params(
 
 
 class PipelineGraph:
-    def __init__(self, store: JobStore, output_dir: str | Path):
+    def __init__(
+        self,
+        store: JobStore,
+        output_dir: str | Path,
+        cancel_check: Callable[[str], bool] | None = None,
+    ):
         self.store = store
         self.output_dir = Path(output_dir)
+        self.cancel_check = cancel_check
 
     def invoke(self, state: dict, config: dict | None = None) -> dict:
         job_id = state["job_id"]
@@ -72,6 +79,9 @@ class PipelineGraph:
             out_dir,
             fake=fake_pipeline_enabled(),
             drawing_path=pdf_path,
+            cancel_check=(
+                (lambda: self.cancel_check(run_id)) if self.cancel_check else None
+            ),
         )
         cfd_graph = build_cfd_graph(cfd_tools, None)
         cfd_state = cfd_graph.invoke(
@@ -111,5 +121,9 @@ class PipelineGraph:
         }
 
 
-def build_full_pipeline(store: JobStore, output_dir: str | Path) -> PipelineGraph:
-    return PipelineGraph(store, output_dir)
+def build_full_pipeline(
+    store: JobStore,
+    output_dir: str | Path,
+    cancel_check: Callable[[str], bool] | None = None,
+) -> PipelineGraph:
+    return PipelineGraph(store, output_dir, cancel_check=cancel_check)

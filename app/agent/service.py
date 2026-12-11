@@ -7,6 +7,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from app.agent.memory.case_card import build_case_card
+from app.engine.cfd.solver import SolverCancelled
 from app.jobs.store import JobStore
 
 
@@ -30,6 +31,7 @@ class RunService:
         self.cases = cases
         self._semaphore = asyncio.Semaphore(1)
         self._pending: list[str] = []
+        self._cancelled: set[str] = set()
 
     def enqueue(self, job_id: str, kind: str, params: dict) -> str:
         run_id = uuid4().hex
@@ -55,6 +57,15 @@ class RunService:
         )
         self.store.update_run(run_id, status="failed", error=message, finished_at=_now())
         self.store.update(job_id, status="failed", error=message)
+
+    def _mark_cancelled(self, run_id: str, job_id: str, kind: str) -> None:
+        self.store.append_event(
+            run_id,
+            job_id,
+            {"seq": 0, "type": "cancelled", "stage": kind, "title": "已取消"},
+        )
+        self.store.update_run(run_id, status="cancelled", finished_at=_now())
+        self.store.update(job_id, status="cancelled", stage=kind)
 
     def _save_case(self, job_id: str, params: dict, result: dict) -> None:
         report = result.get("report")
@@ -110,9 +121,16 @@ class RunService:
         }
         try:
             result = graph.invoke(state, config)
+        except SolverCancelled:
+            self._mark_cancelled(run_id, job_id, run["kind"])
+            return
         except Exception as exc:
             self._fail(run_id, job_id, run["kind"], str(exc))
             raise
+
+        if self.is_cancelled(run_id):
+            self._mark_cancelled(run_id, job_id, run["kind"])
+            return
 
         events = result.get("events", []) if isinstance(result, dict) else []
         for item in events:
@@ -149,9 +167,13 @@ class RunService:
 
     def cancel(self, run_id: str) -> None:
         run = self.store.get_run(run_id)
+        self._cancelled.add(run_id)
         self.store.update_run(run_id, status="cancel_requested")
         if run is not None:
             self.store.update(run["job_id"], status="cancelled")
+
+    def is_cancelled(self, run_id: str) -> bool:
+        return run_id in self._cancelled
 
     def events(self, run_id: str, after: int = 0) -> list[dict]:
         return self.store.list_events(run_id, after)

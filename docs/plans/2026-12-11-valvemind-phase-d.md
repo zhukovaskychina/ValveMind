@@ -14,6 +14,8 @@
 
 ## D1 混合检索（向量 + FTS，RRF 融合）
 
+**状态：已完成（2026-12-11）**
+
 **Files:**
 - Create: `app/knowledge/embed.py`
 - Modify: `app/knowledge/store.py`、`app/knowledge/ingest.py`
@@ -38,6 +40,8 @@
 
 ## D2 检索评估基线
 
+**状态：已完成（2026-12-11）**
+
 **Files:**
 - Create: `tests/test_knowledge_retrieval_eval.py`
 
@@ -49,6 +53,8 @@
 ---
 
 ## D3 入库增强
+
+**状态：已完成（2026-12-11）**
 
 **Files:**
 - Modify: `app/knowledge/store.py`、`app/knowledge/ingest.py`、`app/server.py`
@@ -64,6 +70,8 @@
 
 ## D4 权限与审计（建议与登录/用户管理对齐后实施）
 
+**状态：已完成（2026-12-11）**
+
 **Files:** `app/server.py`、`app/auth.py`、`app/jobs/store.py`、`scripts/backup_db.py`
 
 **内容：**
@@ -77,6 +85,8 @@
 
 ## D5 对话持久化
 
+**状态：待实施**
+
 **Files:** `app/conversations/store.py`、`app/server.py`、`app/web/api.js`、`app/web/app.js`
 
 **内容：**
@@ -86,6 +96,8 @@
 ---
 
 ## D6 取消与 plots
+
+**状态：已完成（2026-12-11）**
 
 **Files:** `app/server.py`、`app/engine/cfd/solver.py`、`app/agent/service.py`
 

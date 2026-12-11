@@ -7,6 +7,7 @@ from typing import Callable, TypedDict
 from langgraph.graph import END, StateGraph
 
 from app.agent.events import event
+from app.engine.cfd.solver import SolverCancelled
 
 
 class CfdState(TypedDict, total=False):
@@ -44,6 +45,7 @@ class CfdTools:
     plot_standard: Callable
     assemble_report: Callable
     supports_reference: bool = True
+    cancel_check: Callable[[], bool] | None = None
 
 
 def _with_event(state: dict, stage: str, title: str, body: str = "") -> list[dict]:
@@ -127,7 +129,12 @@ def build_cfd_graph(tools: CfdTools, checkpointer):
             "events": _with_event(state, "case_user", "写用户工况 case"),
         }
 
+    def _check_cancel() -> None:
+        if tools.cancel_check is not None and tools.cancel_check():
+            raise SolverCancelled("run cancelled")
+
     def solve_user(state: dict) -> dict:
+        _check_cancel()
         value = tools.run_solver(_case_dir(state.get("user_case")), timeout_s=900)
         return {
             "stage": "solve_user",
@@ -151,6 +158,7 @@ def build_cfd_graph(tools: CfdTools, checkpointer):
         }
 
     def solve_ref(state: dict) -> dict:
+        _check_cancel()
         try:
             value = tools.run_solver(_case_dir(state.get("ref_case")), timeout_s=900)
             return {
@@ -160,6 +168,8 @@ def build_cfd_graph(tools: CfdTools, checkpointer):
                 "reference_error": None,
                 "events": _with_event(state, "solve_ref", "求解 100% 参考 case"),
             }
+        except SolverCancelled:
+            raise
         except Exception as exc:
             return {
                 "stage": "solve_ref",
