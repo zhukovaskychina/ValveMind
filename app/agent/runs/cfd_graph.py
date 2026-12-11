@@ -41,6 +41,7 @@ class CfdTools:
     postprocess: Callable
     plot_standard: Callable
     assemble_report: Callable
+    supports_reference: bool = True
 
 
 def _with_event(state: dict, stage: str, title: str, body: str = "") -> list[dict]:
@@ -177,7 +178,7 @@ def build_cfd_graph(tools: CfdTools, checkpointer):
             )
         )
         opening = float(state.get("params", {}).get("opening_pct", 100))
-        if opening < 100:
+        if opening < 100 and tools.supports_reference:
             if state.get("reference_error"):
                 user_results["kv_100pct_available"] = False
             else:
@@ -195,7 +196,7 @@ def build_cfd_graph(tools: CfdTools, checkpointer):
                 )
                 user_results["kv_100pct_available"] = True
         else:
-            user_results["kv_100pct_available"] = True
+            user_results["kv_100pct_available"] = opening >= 100
 
         verdict = {
             "hydraulic_feasible": True if _converged(state.get("user_solver")) else None,
@@ -271,7 +272,10 @@ def build_cfd_graph(tools: CfdTools, checkpointer):
     graph.add_conditional_edges(
         "solve_user",
         lambda state: "case_ref"
-        if float(state.get("params", {}).get("opening_pct", 100)) < 100
+        if (
+            float(state.get("params", {}).get("opening_pct", 100)) < 100
+            and tools.supports_reference
+        )
         else "post",
         {"case_ref": "case_ref", "post": "post"},
     )

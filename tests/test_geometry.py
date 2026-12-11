@@ -60,6 +60,17 @@ def test_drawing_contour_replaces_template_polygon():
     assert geom.polygon != template.polygon
     assert max(p[1] for p in geom.polygon) >= 80
     assert any("轮廓" in item for item in geom.assumptions)
+    assert geom.params["contour_bore_mm"] == pytest.approx(90, abs=1)
+    assert any("偏差" in item for item in geom.assumptions)
+
+
+def test_drawing_flags_partial_opening_as_unsupported():
+    geom = build_geometry(
+        valve(opening_pct=50), conditions(), TABLE,
+        drawing_path=Path("app/demo/sample.pdf"),
+    )
+    assert geom.source == "drawing"
+    assert any("不可用" in item for item in geom.assumptions)
 
 
 def test_unreadable_drawing_falls_back_to_template(tmp_path):

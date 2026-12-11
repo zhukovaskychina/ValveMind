@@ -166,6 +166,18 @@ def build_geometry(
                 f"流道高 {extraction.bore_mm:.1f} mm"
             )
             assumptions.append("闸板开度按图纸剖面所示流道计算，不单独建模")
+            if seat_bore > 0:
+                deviation = abs(extraction.bore_mm - seat_bore) / seat_bore
+                if deviation > 0.25:
+                    assumptions.append(
+                        f"图纸流道高 {extraction.bore_mm:.1f} mm 与阀座通径 "
+                        f"{seat_bore:.1f} mm 偏差 {deviation:.0%}，"
+                        "CFD 与 Kv 均按图纸流道计算"
+                    )
+            if float(valve.opening_pct) < 100:
+                assumptions.append(
+                    "开度 <100%，图纸轮廓不随开度变化，100% 参考 Kv 不可用"
+                )
             return GeometrySpec(
                 polygon=extraction.polygon,
                 boundaries={"inlet": [], "outlet": [], "wall": [], "gate": []},

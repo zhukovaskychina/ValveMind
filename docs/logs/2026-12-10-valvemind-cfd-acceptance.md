@@ -54,7 +54,7 @@ docker compose run --rm --entrypoint python valvemind -m scripts.run_demo_job
 - 沿左右端面接上 upstream/downstream 直管段，输出闭合多边形；
 - 提取失败时回退参数化模板，并在 assumptions 写明原因。
 
-样例提取结果：1 页、10 个顶点、流道高 90 mm，含上下阀腔（非对称）。报告 `geometry.source = drawing`。
+样例提取结果：1 页、12 个顶点、流道高 90 mm，含上下阀腔（非对称）。图纸流道高与阀座通径表值 135 mm 偏差 33%，报告写入 assumption，Kv 特征深度改取图纸流道高。报告 `geometry.source = drawing`。
 
 ### 真实 CFD 结果（图纸轮廓）
 
@@ -68,7 +68,7 @@ docker compose run --rm --entrypoint python valvemind -m scripts.run_demo_job
 | 迭代/收敛 | 411 次迭代，SIMPLE 收敛（残差控制 1e-4） |
 | 结论 | hydraulic_feasible = true |
 | ΔP | 0.4311 kPa |
-| Kv | 1332.4 m³/h @ 1 bar（2D 等效，特征深度 = 阀座通径 135 mm） |
+| Kv | 888.2 m³/h @ 1 bar（2D 等效，特征深度 = 图纸流道高 90 mm） |
 | vmax | 2.23 m/s |
 | pmin | 101.16 kPa(abs) |
 | 总耗时 | 约 11 s（含网格、求解、后处理、绘图） |
@@ -89,8 +89,8 @@ docker compose run --rm --entrypoint python valvemind -m scripts.run_demo_job
 
 - 2D 中截面、无实验验证；结论只用于趋势/初步判断。
 - 几何优先取自图纸剖面轮廓；图纸无闭合流道时回退参数化模板，两者都在报告中标注 `geometry.source`。
-- Kv 为 2D 等效，特征深度取阀座通径，不能直接对比厂商 3D Kv。
-- 开度 < 100% 时跑用户工况 + 100% 参考 case；参考 case 失败不阻断用户结论，100% Kv 标 partial/unavailable。
+- Kv 为 2D 等效：模板几何取阀座通径，图纸轮廓取图纸流道高，不能直接对比厂商 3D Kv。
+- 开度 < 100% 时，模板几何会跑用户工况 + 100% 参考 case；参考 case 失败不阻断用户结论，100% Kv 标 unavailable。图纸轮廓不随开度变化，因此不跑参考 case，100% Kv 标 unavailable。
 - 空化指数只作诊断参考，不是判据。
 - v1 图纸抽取为 mock/manual；v1.1 再接 VL。
 - 自定义图、案例检索、知识库 RAG 不在 v1。

@@ -16,7 +16,7 @@ def _collect_numbers(value: Any) -> set[float]:
     if isinstance(value, (int, float)):
         return {float(value)}
     if isinstance(value, str):
-        return {float(token) for token in _NUMBER_RE.findall(value)}
+        return set()
     if hasattr(value, "model_dump"):
         return _collect_numbers(value.model_dump())
     if isinstance(value, dict):

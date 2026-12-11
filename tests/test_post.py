@@ -1,5 +1,10 @@
 import pytest
-from app.engine.cfd.post import cavitation_index, kv_from_flow, q_equiv_m3h
+from app.engine.cfd.post import (
+    cavitation_index,
+    characteristic_depth_mm,
+    kv_from_flow,
+    q_equiv_m3h,
+)
 
 
 def test_kv_formula_units():
@@ -12,3 +17,12 @@ def test_2d_flow_uses_seat_depth():
 
 def test_cavitation_index_positive():
     assert cavitation_index(50.0, 2.3, 998.0, 2.0) > 1.0
+
+
+def test_characteristic_depth_prefers_drawn_bore():
+    from types import SimpleNamespace
+
+    drawn = SimpleNamespace(params={"seat_bore_mm": 135.0, "contour_bore_mm": 90.0})
+    template = SimpleNamespace(params={"seat_bore_mm": 135.0})
+    assert characteristic_depth_mm(drawn) == pytest.approx(90.0)
+    assert characteristic_depth_mm(template) == pytest.approx(135.0)

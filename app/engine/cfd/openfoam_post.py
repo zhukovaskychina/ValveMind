@@ -54,25 +54,43 @@ def parse_patch_average(text: str) -> float:
     return value
 
 
+def _cell_centres(mesh) -> np.ndarray:
+    points = np.asarray(mesh.points, dtype=float)
+    centres = [
+        points[np.asarray(block.data)].mean(axis=1) for block in mesh.cells
+    ]
+    if not centres:
+        return np.empty((0, 3))
+    return np.vstack(centres)
+
+
+def _field(data: dict, name: str) -> np.ndarray:
+    value = data[name]
+    if isinstance(value, list):
+        return np.concatenate([np.asarray(part, dtype=float) for part in value])
+    return np.asarray(value, dtype=float)
+
+
 def fields_from_vtu(path: Path, rho: float) -> list[dict]:
     mesh = meshio.read(path)
-    points = np.asarray(mesh.points, dtype=float)
     data = mesh.point_data
+    coords = np.asarray(mesh.points, dtype=float)
     if "U" not in data or "p" not in data:
         data = mesh.cell_data
+        coords = _cell_centres(mesh)
     if "U" not in data or "p" not in data:
         raise RuntimeError(f"VTU {path} has no U/p fields: {sorted(data)}")
-    u = np.asarray(data["U"], dtype=float)
-    p = np.asarray(data["p"], dtype=float).reshape(-1)
+    u = _field(data, "U")
+    p = _field(data, "p").reshape(-1)
     velocity = np.linalg.norm(u[:, :3], axis=1)
     return [
         {
-            "x": float(points[i, 0] * 1000.0),
-            "y": float(points[i, 1] * 1000.0),
+            "x": float(coords[i, 0] * 1000.0),
+            "y": float(coords[i, 1] * 1000.0),
             "u": float(velocity[i]),
             "p": float(p[i] * rho / 1000.0),
         }
-        for i in range(len(points))
+        for i in range(len(coords))
     ]
 
 

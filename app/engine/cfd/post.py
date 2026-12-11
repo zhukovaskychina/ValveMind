@@ -11,6 +11,14 @@ P_VAPOR_KPA = 2.3
 RHO_WATER = 998.2
 
 
+def characteristic_depth_mm(geom) -> float:
+    params = geom.get("params", {}) if isinstance(geom, dict) else geom.params
+    if "contour_bore_mm" in params:
+        return float(params["contour_bore_mm"])
+    dn = float(params.get("dn", 0.0))
+    return float(params.get("seat_bore_mm", 0.9 * dn))
+
+
 def kv_from_flow(q_m3h: float, dp_bar: float, rho_rel: float = 1.0) -> float:
     if dp_bar <= 0:
         return 0.0

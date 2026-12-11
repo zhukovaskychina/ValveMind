@@ -50,6 +50,10 @@ def build_result_card(
         "assumptions": ["2D 趋势/初步判断，未做实验验证"],
         "labels": {
             "dimension": "2D",
-            "kv": "2D 等效（特征深度=阀座通径）",
+            "kv": (
+                "2D 等效（特征深度=图纸流道高）"
+                if "contour_bore_mm" in (geometry or {}).get("params", {})
+                else "2D 等效（特征深度=阀座通径）"
+            ),
         },
     }

@@ -1,7 +1,7 @@
 from app.agent.runs.cfd_graph import CfdTools, build_cfd_graph
 
 
-def tools_recording(calls, reference_fails=False):
+def tools_recording(calls, reference_fails=False, supports_reference=True):
     def solve(case_dir, **kw):
         calls.append(case_dir)
         if reference_fails and "reference" in str(case_dir):
@@ -19,6 +19,7 @@ def tools_recording(calls, reference_fails=False):
                                      "cavitation_index": 61.8},
         plot_standard=lambda *a, **k: {"velocity": "v.png"},
         assemble_report=lambda *a, **k: {"ok": True},
+        supports_reference=supports_reference,
     )
 
 
@@ -35,6 +36,18 @@ def test_opening_50_runs_reference_too():
     graph.invoke({"job_id": "j", "run_id": "r", "params": {"opening_pct": 50}, "events": []})
     assert len(calls) == 2
     assert any("reference" in str(c) for c in calls)
+
+
+def test_drawing_geometry_skips_reference_and_marks_kv_unavailable():
+    calls = []
+    graph = build_cfd_graph(
+        tools_recording(calls, supports_reference=False), checkpointer=None
+    )
+    state = graph.invoke(
+        {"job_id": "j", "run_id": "r", "params": {"opening_pct": 50}, "events": []}
+    )
+    assert len(calls) == 1
+    assert state["cfd"]["results"]["kv_100pct_available"] is False
 
 
 def test_reference_failure_does_not_block_user_verdict():

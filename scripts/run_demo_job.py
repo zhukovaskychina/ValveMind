@@ -17,7 +17,7 @@ from app.engine.cfd.geometry import GeometrySpec, build_geometry
 from app.engine.cfd.mesh import MeshInfo, generate_mesh
 from app.engine.cfd.plot_standard import plot_standard
 from app.engine.cfd.openfoam_post import extract_openfoam, write_openfoam_artifacts
-from app.engine.cfd.post import postprocess
+from app.engine.cfd.post import characteristic_depth_mm, postprocess
 from app.engine.cfd.result_card import build_result_card
 from app.engine.cfd.solver import SolverInfo, run_solver
 from app.engine.extract import MockExtractor
@@ -116,7 +116,7 @@ def _fake_fields(case_dir: Path, geom: GeometrySpec) -> None:
 
 
 def _fake_metrics(case_dir: Path, geom: GeometrySpec, conditions) -> None:
-    seat_m = float(geom.params["seat_bore_mm"]) / 1000.0
+    seat_m = characteristic_depth_mm(geom) / 1000.0
     reference = case_dir.name == "reference"
     gap_m = seat_m if reference else float(geom.params["gap_mm"]) / 1000.0
     ratio = gap_m / seat_m if seat_m > 0 else 1.0
@@ -154,11 +154,11 @@ def _real_solver(case_dir, timeout_s=900):
 
 
 def _real_postprocess(case_dir, geom, conditions, solver, out_dir):
-    seat_m = float(geom.params["seat_bore_mm"]) / 1000.0
-    gap_m = seat_m if Path(case_dir).name == "reference" else (
+    d_char_m = characteristic_depth_mm(geom) / 1000.0
+    gap_m = d_char_m if Path(case_dir).name == "reference" else (
         float(geom.params["gap_mm"]) / 1000.0
     )
-    data = extract_openfoam(Path(case_dir), gap_m=gap_m, seat_m=seat_m)
+    data = extract_openfoam(Path(case_dir), gap_m=gap_m, seat_m=d_char_m)
     data["inlet_velocity"] = float(conditions.inlet_velocity_m_s or 0.0)
     write_openfoam_artifacts(Path(case_dir), data)
     return postprocess(case_dir, geom, conditions, solver, out_dir)
@@ -308,7 +308,7 @@ def run_demo(params_path: Path = DEMO_DIR / "sample_params.json") -> dict:
         mesh_dir = OUT_DIR / "mesh"
         if Path(out_dir).name == "reference" and float(valve.opening_pct) < 100:
             ref_valve = valve.model_copy(update={"opening_pct": 100})
-            case_geom = build_geometry(ref_valve, cond, drawing_path=pdf_path)
+            case_geom = build_geometry(ref_valve, cond)
             mesh_dir = OUT_DIR / "mesh_reference"
             case_mesh = (
                 _fake_mesh(case_geom, cond.mesh_level)
@@ -328,6 +328,7 @@ def run_demo(params_path: Path = DEMO_DIR / "sample_params.json") -> dict:
         postprocess=_fake_postprocess if fake else _real_postprocess,
         plot_standard=plot_standard,
         assemble_report=_assemble_report_factory(request, intake_state, fake),
+        supports_reference=geometry.source == "template",
     )
     cfd_graph = build_cfd_graph(cfd_tools, checkpointer=None)
     cfd_state = cfd_graph.invoke(
