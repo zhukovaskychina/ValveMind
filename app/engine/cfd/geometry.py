@@ -52,6 +52,7 @@ def build_geometry(
     conditions: Conditions,
     table_path: Path = Path("data/standards/gate_valve_dimensions.csv"),
     drawing_path: Path | None = None,
+    roi=None,
 ) -> GeometrySpec:
     pn = valve.pn if valve.pn is not None else 16
     dimensions = load_dimensions(table_path)
@@ -154,9 +155,19 @@ def build_geometry(
     if drawing_path is not None:
         from app.engine.cfd.contour import extract_fluid_contour
 
-        extraction = extract_fluid_contour(
-            drawing_path, face_to_face, upstream, downstream
-        )
+        extraction = None
+        if roi is not None:
+            from app.engine.cfd.manual_contour import extract_manual_contour
+
+            extraction = extract_manual_contour(
+                drawing_path, roi, face_to_face, upstream, downstream
+            )
+            if extraction is None:
+                assumptions.append("用户框选区域无效，回退自动轮廓提取")
+        if extraction is None:
+            extraction = extract_fluid_contour(
+                drawing_path, face_to_face, upstream, downstream
+            )
         if extraction is None and os.getenv("VALVEMIND_RASTER_CONTOUR", "1") != "0":
             from app.engine.cfd import raster_contour
 
@@ -176,9 +187,12 @@ def build_geometry(
         if extraction is not None:
             params["gap_mm"] = extraction.bore_mm
             params["contour_bore_mm"] = extraction.bore_mm
-            is_raster = getattr(extraction, "method", "vector") == "raster"
-            source_label = "光栅扫描" if is_raster else "矢量路径"
-            unit = "mm/px" if is_raster else "mm/pt"
+            method = getattr(extraction, "method", "vector")
+            source_label = {
+                "raster": "光栅扫描",
+                "manual": "用户框选",
+            }.get(method, "矢量路径")
+            unit = "mm/px" if method == "raster" else "mm/pt"
             assumptions.append(
                 f"2D 流体轮廓从图纸 {Path(drawing_path).name} "
                 f"第 {extraction.page + 1} 页{source_label}提取："
@@ -204,7 +218,7 @@ def build_geometry(
                 boundaries={"inlet": [], "outlet": [], "wall": [], "gate": []},
                 params=params,
                 assumptions=assumptions,
-                source="drawing",
+                source="manual" if method == "manual" else "drawing",
             )
         assumptions.append("未能从图纸提取闭合流体轮廓，回退模板几何")
 

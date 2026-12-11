@@ -8,7 +8,7 @@ from dataclasses import asdict
 from pathlib import Path
 
 from fastapi import Body, FastAPI, File, Form, Header, HTTPException, Request, Response, UploadFile
-from fastapi.responses import StreamingResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from langgraph.types import Command
 from pydantic import ValidationError
@@ -22,6 +22,7 @@ from app.agent.runs.review_graph import build_review_graph
 from app.agent.service import RunService
 from app.audit import AuditStore
 from app.conversations import ConversationStore
+from app.engine.pdf import render_first_page
 from app.ratelimit import RateLimiter
 from app.jobs.store import JobStore
 from app.knowledge import KnowledgeError, KnowledgeService, KnowledgeStore
@@ -279,6 +280,29 @@ async def create_job(
     store.update(job_id, file_path=str(target))
     audit.log(user["username"] if user else "admin-token", "job_create", job_id)
     return {"job_id": job_id}
+
+
+@app.get("/api/jobs/{job_id}/page.png")
+def get_page_png(
+    job_id: str,
+    request: Request,
+    x_admin_token: str | None = Header(default=None, alias="X-Admin-Token"),
+):
+    job = store.get(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="job not found")
+    _require_job_access(request, job, x_admin_token)
+    if not job.file_path or not Path(job.file_path).exists():
+        raise HTTPException(status_code=404, detail="drawing not found")
+    target = OUTPUT_DIR / job_id / "drawing" / "page.png"
+    if not target.exists():
+        try:
+            target = render_first_page(job.file_path, target.parent, dpi=150)
+        except Exception as exc:
+            raise HTTPException(
+                status_code=422, detail="unable to render drawing page"
+            ) from exc
+    return FileResponse(target, media_type="image/png")
 
 
 @app.get("/api/jobs")

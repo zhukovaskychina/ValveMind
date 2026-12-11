@@ -297,6 +297,7 @@ def build_cfd_tools(
         valve,
         conditions,
         drawing_path=Path(drawing_path) if drawing_path is not None else None,
+        roi=request.roi,
     )
     mesh = (
         _fake_mesh(geometry, conditions.mesh_level)

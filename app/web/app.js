@@ -560,7 +560,8 @@
       mesh_level: p.mesh,
       temperature_c: p.temp,
       dn: p.dn,
-      pn: p.pn
+      pn: p.pn,
+      roi: p.roi
     };
   }
 
@@ -920,7 +921,7 @@
 
   function messageHTML(msg, job) {
     if (msg.role === 'user') {
-      const att = msg.attachment ? `<div class="msgfile">${svg('file')}<div class="msgfile__body"><strong>${esc(msg.attachment.name)}</strong><span>${msg.attachment.kind === 'sample' ? '示例图纸' : 'PDF'} · ${msg.attachment.pages || 1} 页</span></div></div>` : '';
+      const att = msg.attachment ? `<button type="button" class="msgfile" data-act="zoom-drawing" title="放大图纸">${svg('file')}<div class="msgfile__body"><strong>${esc(msg.attachment.name)}</strong><span>${msg.attachment.kind === 'sample' ? '示例图纸' : 'PDF'} · ${msg.attachment.pages || 1} 页</span></div></button>` : '';
       const text = msg.text ? `<div class="msgbubble">${esc(msg.text)}</div>` : '';
       return `<div class="msgrow msgrow--user"><div class="msgmain"><div class="msguser">${att}${text}</div></div></div>`;
     }
@@ -2660,13 +2661,18 @@
     const ex = job.report.extraction;
     const meta = ex.meta;
     const isSample = job.drawing?.kind === 'sample';
-    const preview = isSample
-      ? `<div class="paper-frame"><img src="sample-drawing.svg" alt="GV-2026-0182 闸阀装配图" data-img="drawing"><span class="zoomhint">${svg('expand')}点击放大</span></div>`
+    const imageSrc = isSample
+      ? 'sample-drawing.svg'
+      : job.apiId ? `/api/jobs/${job.apiId}/page.png` : null;
+    const canSelect = !!(API() && job.apiId && job.report);
+    const preview = imageSrc
+      ? `<div class="paper-frame roi-stage" data-roi-stage><img src="${imageSrc}" alt="阀门图纸" data-img="drawing"><span class="zoomhint">${svg('expand')}点击放大</span><div class="roi-overlay" data-roi-overlay hidden><div class="roi-box" data-roi-box hidden></div></div></div>`
       : `<div class="pdfplaceholder"><div class="pdfplaceholder__inner">${svg('file')}<strong>${esc(job.drawing?.name || '上传图纸')}</strong><span>原始 PDF 仅本地保存 · Mock 抽取使用示例字段<br>已转换为 PNG 300 DPI（演示）</span></div></div>`;
     return `<div class="drawingbar">
         ${isSample
           ? `<span class="chip chip--soft">图号 ${esc(meta.drawingNo)}</span><span class="chip chip--soft">Rev.${esc(meta.revision)}</span><span class="chip chip--soft">${esc(meta.scale)}</span><span class="chip chip--soft">${esc(meta.format)}</span><span class="chip chip--mock">单页 · Mock 抽取</span>`
           : `<span class="chip chip--soft">${esc(job.drawing?.name || '上传文件')}</span><span class="chip chip--mock">Mock 使用示例字段</span>`}
+        ${canSelect ? '<button type="button" class="quick" data-act="roi-select">框选流道</button>' : ''}
       </div>
       ${preview}
       <div class="viewerfoot"><span>${isSample ? `${esc(meta.title)} · ${esc(meta.date)} · ${esc(meta.sheet)}` : '原始文件仅本地保存，未上传外部服务'}</span><span>${isSample ? '点击图纸放大' : '抽取字段为示例'} · 仅内部使用</span></div>
@@ -2830,8 +2836,8 @@
           <tr><td>运行</td><td>${esc(cfd.solver.time)}</td></tr>
         </tbody></table></div>
         <div class="panelcard"><div class="panelcard__head"><h3>假设与边界</h3><span>2D 中截面</span></div><div class="panelcard__body"><div class="assumptions">
-          <div class="assumptioncol"><h4>计算假设</h4><ul>${cfd.assumptions.map(a => `<li>${esc(a)}</li>`).join('')}</ul></div>
-          <div class="assumptioncol"><h4>适用边界</h4><ul>${cfd.boundaries.map(b => `<li>${esc(b)}</li>`).join('')}</ul></div>
+          <div class="assumptioncol"><h4>计算假设</h4><ul>${(cfd.assumptions || []).map(a => `<li>${esc(a)}</li>`).join('')}</ul></div>
+          <div class="assumptioncol"><h4>适用边界</h4><ul>${(cfd.boundaries || []).map(b => `<li>${esc(b)}</li>`).join('')}</ul></div>
         </div></div></div>
       </div>
       <div class="cfdactions">
@@ -4026,6 +4032,15 @@
       }
       case 'export': downloadJson(job); break;
       case 'custom-plot': requestCustomPlot(job); break;
+      case 'roi-select': startRoiSelection(job); break;
+      case 'zoom-drawing': {
+        const src = job.drawing?.kind === 'sample'
+          ? 'sample-drawing.svg'
+          : job.apiId ? `/api/jobs/${job.apiId}/page.png` : null;
+        if (src) openLightbox(src, drawingLabel(job));
+        else toast('图纸预览不可用');
+        break;
+      }
       case 'copy-json': copyText(JSON.stringify(buildExport(job), null, 2), 'JSON 已复制'); break;
       case 'download-json': downloadJson(job); break;
       default: break;
@@ -4033,6 +4048,72 @@
   }
 
   /* -------------------------------- approval -------------------------------- */
+
+  function applyRoi(job, roi) {
+    job.roi = roi;
+    toast('已框选流道，按该区域重算');
+    startRerun(job, { roi });
+  }
+
+  function startRoiSelection(job) {
+    const stage = el.artifact.querySelector('[data-roi-stage]');
+    const overlay = stage?.querySelector('[data-roi-overlay]');
+    const box = stage?.querySelector('[data-roi-box]');
+    if (!stage || !overlay || !box) { toast('当前图纸不支持框选'); return; }
+    if (anyRunningRun()) { toast('当前分析运行中，先停止或等待完成'); return; }
+    const point = e => {
+      const rect = overlay.getBoundingClientRect();
+      return {
+        x: clamp((e.clientX - rect.left) / rect.width, 0, 1),
+        y: clamp((e.clientY - rect.top) / rect.height, 0, 1)
+      };
+    };
+    let start = null;
+    const draw = (a, b) => {
+      box.hidden = false;
+      box.style.left = `${Math.min(a.x, b.x) * 100}%`;
+      box.style.top = `${Math.min(a.y, b.y) * 100}%`;
+      box.style.width = `${Math.abs(a.x - b.x) * 100}%`;
+      box.style.height = `${Math.abs(a.y - b.y) * 100}%`;
+    };
+    const cleanup = () => {
+      overlay.hidden = true;
+      box.hidden = true;
+      overlay.removeEventListener('pointerdown', onDown);
+      overlay.removeEventListener('pointermove', onMove);
+      overlay.removeEventListener('pointerup', onUp);
+    };
+    const onDown = e => {
+      e.preventDefault();
+      start = point(e);
+      overlay.setPointerCapture?.(e.pointerId);
+      draw(start, start);
+    };
+    const onMove = e => { if (start) draw(start, point(e)); };
+    const onUp = e => {
+      if (!start) return;
+      const end = point(e);
+      cleanup();
+      const roi = {
+        x0: Math.min(start.x, end.x),
+        y0: Math.min(start.y, end.y),
+        x1: Math.max(start.x, end.x),
+        y1: Math.max(start.y, end.y),
+        page: 0
+      };
+      start = null;
+      if (roi.x1 - roi.x0 < 0.01 || roi.y1 - roi.y0 < 0.01) {
+        toast('框选区域太小，请重新框选');
+        return;
+      }
+      applyRoi(job, roi);
+    };
+    overlay.hidden = false;
+    overlay.addEventListener('pointerdown', onDown);
+    overlay.addEventListener('pointermove', onMove);
+    overlay.addEventListener('pointerup', onUp);
+    toast('在图纸上拖出一个矩形，框住流道剖面');
+  }
 
   function requestCustomPlot(job) {
     if (!API() || !job.apiId) {

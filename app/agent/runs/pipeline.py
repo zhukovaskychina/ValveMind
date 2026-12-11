@@ -12,7 +12,7 @@ from app.agent.runs.factory import (
 )
 from app.agent.runs.intake_graph import build_intake_graph
 from app.jobs.store import JobStore
-from app.params import AnalyzeRequest, Conditions, DrawingData
+from app.params import AnalyzeRequest, Conditions, DrawingData, Roi
 
 
 def _apply_params(
@@ -31,7 +31,11 @@ def _apply_params(
         drawing = drawing.model_copy(
             update={"valve": drawing.valve.model_copy(update=valve_updates)}
         )
-    return request.model_copy(update={"conditions": conditions, "drawing_data": drawing})
+    updates = {"conditions": conditions, "drawing_data": drawing}
+    if "roi" in params:
+        raw = params["roi"]
+        updates["roi"] = Roi.model_validate(raw) if raw is not None else None
+    return request.model_copy(update=updates)
 
 
 class PipelineGraph:

@@ -100,10 +100,25 @@ class ProcessOptions(_Base):
     surface_treatment: str = "painted"
 
 
+class Roi(_Base):
+    x0: float = Field(ge=0, le=1)
+    y0: float = Field(ge=0, le=1)
+    x1: float = Field(ge=0, le=1)
+    y1: float = Field(ge=0, le=1)
+    page: int = Field(default=0, ge=0)
+
+    @model_validator(mode="after")
+    def _check_span(self) -> "Roi":
+        if self.x1 <= self.x0 or self.y1 <= self.y0:
+            raise ValueError("roi requires x1>x0 and y1>y0")
+        return self
+
+
 class AnalyzeRequest(_Base):
     drawing_data: DrawingData
     conditions: Conditions
     process: ProcessOptions = Field(default_factory=ProcessOptions)
+    roi: Roi | None = None
 
 
 class CheckItem(_Base):
