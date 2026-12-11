@@ -93,7 +93,7 @@ def extract_pages(file_name: str, data: bytes) -> list[tuple[int, str]]:
     suffix = Path(file_name or "").suffix.lower()
     if suffix == ".pdf":
         try:
-            import fitz  # PyMuPDF
+            import pymupdf as fitz
         except ImportError as exc:
             raise KnowledgeError("PDF ingestion requires PyMuPDF") from exc
         try:
