@@ -17,6 +17,7 @@ class ContourExtraction:
     vertices: int
     page: int
     bore_mm: float
+    method: str = "vector"
 
 
 def _same_point(a: tuple[float, float], b: tuple[float, float]) -> bool:

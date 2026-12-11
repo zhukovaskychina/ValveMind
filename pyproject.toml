@@ -24,6 +24,7 @@ dependencies = [
 
 [project.optional-dependencies]
 pdf = ["cairosvg>=2.7"]
+raster = ["opencv-python-headless>=4.9"]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]

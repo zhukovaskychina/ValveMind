@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import csv
+import os
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -156,13 +157,33 @@ def build_geometry(
         extraction = extract_fluid_contour(
             drawing_path, face_to_face, upstream, downstream
         )
+        if extraction is None and os.getenv("VALVEMIND_RASTER_CONTOUR", "1") != "0":
+            from app.engine.cfd import raster_contour
+
+            if raster_contour.RASTER_AVAILABLE:
+                extraction = raster_contour.extract_raster_contour(
+                    drawing_path,
+                    face_to_face,
+                    upstream,
+                    downstream,
+                    expected_bore_mm=seat_bore if seat_bore > 0 else None,
+                )
+            else:
+                assumptions.append(
+                    "未能从图纸提取矢量轮廓；光栅提取不可用"
+                    "（未安装 opencv-python-headless）"
+                )
         if extraction is not None:
             params["gap_mm"] = extraction.bore_mm
             params["contour_bore_mm"] = extraction.bore_mm
+            is_raster = getattr(extraction, "method", "vector") == "raster"
+            source_label = "光栅扫描" if is_raster else "矢量路径"
+            unit = "mm/px" if is_raster else "mm/pt"
             assumptions.append(
                 f"2D 流体轮廓从图纸 {Path(drawing_path).name} "
-                f"第 {extraction.page + 1} 页提取：{extraction.vertices} 个顶点，"
-                f"比例 {extraction.scale_mm_per_pt:.3f} mm/pt，"
+                f"第 {extraction.page + 1} 页{source_label}提取："
+                f"{extraction.vertices} 个顶点，"
+                f"比例 {extraction.scale_mm_per_pt:.3f} {unit}，"
                 f"流道高 {extraction.bore_mm:.1f} mm"
             )
             assumptions.append("闸板开度按图纸剖面所示流道计算，不单独建模")
