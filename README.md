@@ -2,6 +2,8 @@
 
 面向闸阀 PDF 图纸的 Agent 演示：读取图纸参数、做规则检查、匹配制造工艺路线，并用 2D 中截面 OpenFOAM 计算给出压降、速度/压力云图和初步水力结论。
 
+另含离线图纸理解模型链路：合成阀门图纸 → Qwen3-VL-4B LoRA SFT → 结构化字段抽取评测（`valvemind/`、`scripts/`、`configs/`）。
+
 > 结论定位：2D 趋势/初步判断，不是工程放行；未做实验验证。
 
 ## 效果预览
@@ -29,11 +31,44 @@
 
 ## 架构
 
+![ValveMind 架构总览：运行时 Agent + 离线 VLM 训练](docs/images/valvemind-architecture.png)
+
+架构分两层：`app/` 是在线运行时（对话、规则与工艺、CFD）；`valvemind/` + `scripts/` + `configs/` 是离线模型链路（合成数据 → Qwen3-VL LoRA 训练与评测）。
+
+> 架构图源文件：`docs/architecture.html`，修改后用浏览器重新导出 PNG。
+
 - `app/agent/`：LangGraph 编排。`intake` 读图 + 检查 + 工艺，`cfd` 几何 → 网格 → OpenFOAM → 后处理 → 结果卡，`review` 人工复核工艺缺失项。
 - `app/engine/`：确定性工具。PDF、抽取、规则检查、工艺规则、图纸轮廓提取、gmsh 网格、OpenFOAM case/求解、后处理、标准图。CFD 几何优先使用图纸剖面里提取的真实 2D 流道轮廓，提取失败时回退参数化模板，报告标注 `geometry.source`。
 - `app/llm/`：只做路由与解释；只接收结构化结果卡，不接收 PDF/图片。无 Key 时回退模板。
 - `app/jobs/`：SQLite 任务、运行、事件、复核记录。
 - `app/web/`：chat-first 前端；示例图纸走内置演示数据。
+- `valvemind/`：合成图纸生成与渲染、SFT 数据构建、模型加载/推理、评测指标。
+- `scripts/`：数据集生成/校验、训练、评测、适配器导出与 vLLM 服务脚本。
+- `configs/`：ms-swift LoRA 训练配置。
+
+## 图纸理解模型（Qwen3-VL LoRA）
+
+离线侧先生成带标注的合成阀门图纸，再把“图纸 → 结构化字段”（图号、阀型、DN/PN、材料、BOM、标注尺寸）构造成 SFT 数据，用 ms-swift 对 `Qwen3-VL-4B-Instruct` 做 LoRA SFT。模型只负责抽取；规则检查、工艺匹配和 CFD 判定仍由 `app/engine/` 的确定性逻辑完成。
+
+| 合成图纸（2400×1600） | 标题栏局部 |
+| --- | --- |
+| ![合成阀门图纸](docs/images/valvemind-drawing-sample.png) | ![标题栏](docs/images/valvemind-titleblock.png) |
+
+对应标注（GT）节选：
+
+```json
+{
+  "drawing_no": "TE-GV-0001",
+  "title": "PN25 DN250 闸阀装配图",
+  "valve": {"type": "gate", "dn": 250, "pn": 25, "body_material": "CF8M", "trim_material": "Monel"},
+  "bom": [{"part_no": "GV110-001", "description": "阀体", "material": "CF8M", "qty": 1}],
+  "dimensions": [{"name": "L", "nominal_mm": 349.4}, {"name": "H", "nominal_mm": 920.3}]
+}
+```
+
+- 数据：`data/v1` 共 1,250 张（train 1000 / dev 100 / test 100 / hard-test 50），模板隔离；图片目录不入库，可用 `scripts/gen_dataset.py` 按同一 seed 重新生成；`scripts/validate_dataset.py` 校验 schema、图号唯一、图片 SHA 与 split 不重叠。
+- 训练：`configs/ms_swift_lora.yaml`，LoRA r=32 / α=64，视觉塔冻结，2 epoch；适配器与 `training_meta.json` 输出到 `outputs/lora-adapter/`。
+- 评测：`scripts/eval.py` 对比基座与 LoRA 的 JSON 合法率、字段准确率、BOM P/R/F1、尺寸 1 mm 命中与幻觉率；真实图纸 `data/real-eval/v1`（78 页）只评测、不训练、不上传。
 
 ## 安装
 
