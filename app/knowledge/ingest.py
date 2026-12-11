@@ -216,10 +216,39 @@ def chunk_pages(
     return chunks
 
 
+def _rrf_fuse(
+    lexical: list[dict], semantic: list[dict], limit: int, rank_constant: int = 60
+) -> list[dict]:
+    scores: dict[str, float] = {}
+    hits: dict[str, dict] = {}
+    for items in (lexical, semantic):
+        for rank, hit in enumerate(items, start=1):
+            key = hit.get("id") or f"{hit.get('doc_id')}:{hit.get('chunk_id')}"
+            scores[key] = scores.get(key, 0.0) + 1.0 / (rank_constant + rank)
+            hits.setdefault(key, hit)
+    ordered = sorted(scores, key=lambda key: scores[key], reverse=True)[:limit]
+    fused = []
+    for key in ordered:
+        item = dict(hits[key])
+        item["score"] = round(scores[key], 6)
+        fused.append(item)
+    return fused
+
+
 class KnowledgeService:
-    def __init__(self, store: KnowledgeStore, files_dir: str | Path):
+    def __init__(self, store: KnowledgeStore, files_dir: str | Path, embedder=None):
         self.store = store
         self.files_dir = Path(files_dir)
+        self.embedder = embedder
+
+    def _embed(self, texts: list[str]) -> list[list[float]] | None:
+        if self.embedder is None or not texts:
+            return None
+        try:
+            vectors = self.embedder.embed(texts)
+        except Exception:
+            return None
+        return vectors if len(vectors) == len(texts) else None
 
     def ingest(self, file_name: str, data: bytes, meta: dict) -> dict:
         normalized = validate_meta(meta)
@@ -237,10 +266,44 @@ class KnowledgeService:
             chunks,
             file_name=Path(file_name).name,
             file_path=str(target),
+            vectors=self._embed([chunk["text"] for chunk in chunks]),
+        )
+
+    def rebuild_vectors(self) -> int:
+        if self.embedder is None:
+            return 0
+        pairs = self.store.chunk_texts()
+        if not pairs:
+            return 0
+        vectors: list[list[float]] = []
+        for start in range(0, len(pairs), 64):
+            batch = [text for _chunk_id, text in pairs[start : start + 64]]
+            try:
+                embedded = self.embedder.embed(batch)
+            except Exception:
+                return 0
+            if len(embedded) != len(batch):
+                return 0
+            vectors.extend(embedded)
+        return self.store.set_vectors(
+            [(chunk_id, vector) for (chunk_id, _text), vector in zip(pairs, vectors)]
         )
 
     def search(self, query: str, filters: dict | None = None, k: int = 6, public_only: bool = True) -> list[dict]:
-        return self.store.search(query, filters=filters, k=k, public_only=public_only)
+        lexical = self.store.search(
+            query, filters=filters, k=k, public_only=public_only
+        )
+        if self.embedder is None:
+            return lexical
+        query_vectors = self._embed([query])
+        if not query_vectors:
+            return lexical
+        semantic = self.store.vector_search(
+            query_vectors[0], filters=filters, k=k, public_only=public_only
+        )
+        if not semantic:
+            return lexical
+        return _rrf_fuse(lexical, semantic, limit=k)
 
     def list_docs(self, include_internal: bool = False) -> list[dict]:
         return self.store.list_docs(include_internal=include_internal)

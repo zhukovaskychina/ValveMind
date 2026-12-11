@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 import sqlite3
 import threading
@@ -138,6 +139,13 @@ class KnowledgeStore:
                 ON knowledge_chunks(doc_id, chunk_index);
             CREATE INDEX IF NOT EXISTS idx_knowledge_docs_status
                 ON knowledge_docs(status, sensitivity);
+            CREATE TABLE IF NOT EXISTS knowledge_vectors (
+                chunk_id INTEGER PRIMARY KEY,
+                doc_id TEXT NOT NULL,
+                vector_json TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_knowledge_vectors_doc
+                ON knowledge_vectors(doc_id);
             """
         )
         enabled = self._create_fts()
@@ -195,6 +203,7 @@ class KnowledgeStore:
         chunks: list[dict],
         file_name: str | None = None,
         file_path: str | None = None,
+        vectors: list[list[float]] | None = None,
     ) -> dict:
         doc_id = meta["doc_id"]
         now = _now()
@@ -203,6 +212,7 @@ class KnowledgeStore:
                 "SELECT 1 FROM knowledge_docs WHERE doc_id = ?", (doc_id,)
             ).fetchone():
                 self._conn.execute("DELETE FROM knowledge_chunks WHERE doc_id = ?", (doc_id,))
+                self._conn.execute("DELETE FROM knowledge_vectors WHERE doc_id = ?", (doc_id,))
                 if self.fts_enabled:
                     self._conn.execute("DELETE FROM knowledge_fts WHERE doc_id = ?", (doc_id,))
             if meta.get("version"):
@@ -256,6 +266,7 @@ class KnowledgeStore:
                     now,
                 ),
             )
+            chunk_ids = []
             for index, chunk in enumerate(chunks):
                 cur = self._conn.execute(
                     """
@@ -273,6 +284,7 @@ class KnowledgeStore:
                         json.dumps(chunk.get("metadata", {}), ensure_ascii=False),
                     ),
                 )
+                chunk_ids.append(cur.lastrowid)
                 if self.fts_enabled:
                     tags = " ".join(meta.get("tags", []))
                     self._conn.execute(
@@ -289,6 +301,15 @@ class KnowledgeStore:
                             tags,
                             chunk["text"],
                         ),
+                    )
+            if vectors:
+                for chunk_id, vector in zip(chunk_ids, vectors):
+                    self._conn.execute(
+                        """
+                        INSERT INTO knowledge_vectors (chunk_id, doc_id, vector_json)
+                        VALUES (?, ?, ?)
+                        """,
+                        (chunk_id, doc_id, json.dumps(vector)),
                     )
         return self.get_doc(doc_id) or {}
 
@@ -482,6 +503,81 @@ class KnowledgeStore:
             "score": round(-float(rank or 0), 4),
         }
 
+    @staticmethod
+    def _cosine(left: list[float], right: list[float]) -> float:
+        if not left or not right or len(left) != len(right):
+            return 0.0
+        dot = sum(a * b for a, b in zip(left, right))
+        norm_left = math.sqrt(sum(a * a for a in left))
+        norm_right = math.sqrt(sum(b * b for b in right))
+        if not norm_left or not norm_right:
+            return 0.0
+        return dot / (norm_left * norm_right)
+
+    def vector_search(
+        self,
+        vector: list[float],
+        filters: dict | None = None,
+        k: int = 6,
+        public_only: bool = True,
+    ) -> list[dict]:
+        if not vector:
+            return []
+        filters = filters or {}
+        k = max(1, min(int(k or 6), 20))
+        clauses, params = self._where(filters, public_only)
+        where = (" AND " + " AND ".join(clauses)) if clauses else ""
+        with self._lock:
+            rows = self._conn.execute(
+                f"""
+                SELECT c.id AS chunk_id, c.doc_id, c.clause, c.section, c.page,
+                       c.text, d.title, d.standard, d.version, d.effective_date,
+                       d.source, d.sensitivity, d.language, d.kind, d.tags_json,
+                       d.context, d.status, v.vector_json
+                FROM knowledge_vectors v
+                JOIN knowledge_chunks c ON c.id = v.chunk_id
+                JOIN knowledge_docs d ON d.doc_id = c.doc_id
+                WHERE 1 = 1 {where}
+                """,
+                params,
+            ).fetchall()
+        scored = []
+        for row in rows:
+            score = self._cosine(vector, json.loads(row["vector_json"]))
+            if score > 0:
+                scored.append((score, row))
+        scored.sort(key=lambda pair: pair[0], reverse=True)
+        return [self._hit(row, -score) for score, row in scored[:k]]
+
+    def chunk_texts(self) -> list[tuple[int, str]]:
+        with self._lock:
+            rows = self._conn.execute(
+                """
+                SELECT c.id, c.text FROM knowledge_chunks c
+                ORDER BY c.doc_id, c.chunk_index
+                """
+            ).fetchall()
+        return [(row["id"], row["text"]) for row in rows]
+
+    def set_vectors(self, pairs: list[tuple[int, list[float]]]) -> int:
+        with self._lock, self._conn:
+            self._conn.execute("DELETE FROM knowledge_vectors")
+            doc_ids = {
+                row["id"]: row["doc_id"]
+                for row in self._conn.execute("SELECT id, doc_id FROM knowledge_chunks")
+            }
+            for chunk_id, vector in pairs:
+                if chunk_id not in doc_ids:
+                    continue
+                self._conn.execute(
+                    """
+                    INSERT INTO knowledge_vectors (chunk_id, doc_id, vector_json)
+                    VALUES (?, ?, ?)
+                    """,
+                    (chunk_id, doc_ids[chunk_id], json.dumps(vector)),
+                )
+        return len(pairs)
+
     def delete_doc(self, doc_id: str) -> bool:
         with self._lock, self._conn:
             if not self._conn.execute(
@@ -489,6 +585,7 @@ class KnowledgeStore:
             ).fetchone():
                 return False
             self._conn.execute("DELETE FROM knowledge_chunks WHERE doc_id = ?", (doc_id,))
+            self._conn.execute("DELETE FROM knowledge_vectors WHERE doc_id = ?", (doc_id,))
             if self.fts_enabled:
                 self._conn.execute("DELETE FROM knowledge_fts WHERE doc_id = ?", (doc_id,))
             self._conn.execute("DELETE FROM knowledge_docs WHERE doc_id = ?", (doc_id,))

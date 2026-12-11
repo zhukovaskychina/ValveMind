@@ -21,6 +21,7 @@ from app.agent.runs.review_graph import build_review_graph
 from app.agent.service import RunService
 from app.jobs.store import JobStore
 from app.knowledge import KnowledgeError, KnowledgeService, KnowledgeStore
+from app.knowledge.embed import build_embedder_from_env
 from app.knowledge.seed import seed_demo
 from app.llm.client import build_client_from_env
 from app.params import AnalyzeRequest, Report
@@ -50,9 +51,13 @@ runs = RunService(
     cases=case_store,
 )
 knowledge_store = KnowledgeStore(KNOWLEDGE_DB)
-knowledge = KnowledgeService(knowledge_store, KNOWLEDGE_DIR)
+knowledge = KnowledgeService(
+    knowledge_store, KNOWLEDGE_DIR, embedder=build_embedder_from_env()
+)
 if os.getenv("VALVEMIND_SEED_KNOWLEDGE", "1").strip().lower() not in {"0", "false", "no"}:
     seed_demo(knowledge_store)
+if knowledge.embedder is not None:
+    knowledge.rebuild_vectors()
 auth = AuthStore(AUTH_DB)
 auth.ensure_admin(ADMIN_USER, ADMIN_PASSWORD)
 review_graph = build_review_graph(checkpointer=None, knowledge=knowledge)
