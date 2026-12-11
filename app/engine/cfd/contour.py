@@ -90,13 +90,24 @@ def _is_flow_candidate(points: list[tuple[float, float]]) -> bool:
     return width >= 1.5 * max(left_len, right_len)
 
 
+def _contains(
+    outer: tuple[float, float, float, float],
+    inner: tuple[float, float, float, float],
+) -> bool:
+    return (
+        outer[0] - _EDGE_TOL <= inner[0]
+        and outer[1] - _EDGE_TOL <= inner[1]
+        and outer[2] + _EDGE_TOL >= inner[2]
+        and outer[3] + _EDGE_TOL >= inner[3]
+    )
+
+
 def _candidate(
     pdf_path: Path,
 ) -> tuple[list[tuple[float, float]], int] | None:
     doc = pymupdf.open(pdf_path)
     try:
-        best: tuple[list[tuple[float, float]], int] | None = None
-        best_area = 0.0
+        found: list[tuple] = []
         for page_index in range(doc.page_count):
             for drawing in doc[page_index].get_drawings():
                 if drawing.get("fill") is None:
@@ -104,11 +115,38 @@ def _candidate(
                 for points in _subpaths(drawing):
                     if not _is_flow_candidate(points):
                         continue
-                    area = abs(_signed_area(points))
-                    if area > best_area:
-                        best_area = area
-                        best = (points, page_index)
-        return best
+                    found.append(
+                        (
+                            points,
+                            page_index,
+                            abs(_signed_area(points)),
+                            _bbox(points),
+                        )
+                    )
+        if not found:
+            return None
+        max_width = max(item[3][2] - item[3][0] for item in found)
+        widest = [
+            item
+            for item in found
+            if item[3][2] - item[3][0] >= max_width * 0.95
+        ]
+        nested = [
+            item
+            for item in widest
+            if any(
+                other is not item
+                and _contains(other[3], item[3])
+                and other[2] > item[2] * 1.2
+                for other in widest
+            )
+        ]
+        best = (
+            min(nested, key=lambda item: item[2])
+            if nested
+            else max(widest, key=lambda item: item[2])
+        )
+        return best[0], best[1]
     finally:
         doc.close()
 

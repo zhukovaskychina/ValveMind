@@ -6,8 +6,13 @@ import pytest
 from app.engine.cfd.contour import extract_fluid_contour
 
 
-def _make_pdf(path: Path, inner: list[tuple[float, float]]) -> Path:
-    outer = [(100, 100), (300, 100), (300, 300), (100, 300), (100, 100)]
+def _make_pdf(
+    path: Path,
+    inner: list[tuple[float, float]],
+    outer: list[tuple[float, float]] | None = None,
+) -> Path:
+    if outer is None:
+        outer = [(100, 100), (300, 100), (300, 300), (100, 300), (100, 100)]
     doc = pymupdf.open()
     page = doc.new_page(width=400, height=400)
     shape = page.new_shape()
@@ -56,6 +61,21 @@ def test_contour_follows_the_drawn_passage(tmp_path):
     assert height_a == pytest.approx(40, abs=1.0)
     assert height_b == pytest.approx(80, abs=1.0)
     assert a.polygon != b.polygon
+
+
+def test_inner_passage_wins_over_body_outline(tmp_path):
+    outer = [(100, 100), (500, 100), (500, 300), (100, 300), (100, 100)]
+    inner = [
+        (100, 180), (500, 180), (500, 220), (400, 220),
+        (400, 260), (200, 260), (200, 220), (100, 220), (100, 180),
+    ]
+    path = _make_pdf(tmp_path / "nested.pdf", inner, outer=outer)
+    result = extract_fluid_contour(path, 400, 100, 100)
+    assert result is not None
+    ys = [p[1] for p in result.polygon]
+    assert max(ys) <= 60
+    assert min(ys) <= -55
+    assert result.bore_mm == pytest.approx(40, abs=1)
 
 
 def test_plain_page_has_no_contour(tmp_path):
