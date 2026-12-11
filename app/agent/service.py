@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
+from app.agent.memory.case_card import build_case_card
 from app.jobs.store import JobStore
 
 
@@ -20,11 +21,13 @@ class RunService:
         checkpointer,
         graphs: dict,
         output_dir: str | Path = "outputs/jobs",
+        cases=None,
     ):
         self.store = store
         self.checkpointer = checkpointer
         self.graphs = graphs
         self.output_dir = Path(output_dir)
+        self.cases = cases
         self._semaphore = asyncio.Semaphore(1)
         self._pending: list[str] = []
 
@@ -52,6 +55,17 @@ class RunService:
         )
         self.store.update_run(run_id, status="failed", error=message, finished_at=_now())
         self.store.update(job_id, status="failed", error=message)
+
+    def _save_case(self, job_id: str, params: dict, result: dict) -> None:
+        report = result.get("report")
+        if self.cases is None or not isinstance(report, dict):
+            return
+        card = build_case_card(job_id, report)
+        if card["verdict"]["state"] not in ("feasible", "infeasible"):
+            return
+        if params.get("sensitivity") == "internal":
+            card["sensitivity"] = "internal"
+        self.cases.upsert(card)
 
     def _persist_result(self, job_id: str, run_id: str, result: dict) -> str | None:
         report = result.get("report")
@@ -112,6 +126,8 @@ class RunService:
 
         if isinstance(result, dict):
             self._persist_result(job_id, run_id, result)
+            if run["kind"] == "full":
+                self._save_case(job_id, params, result)
 
         self.store.update_run(run_id, status="done", progress=100, finished_at=_now())
         if run["kind"] == "intake":

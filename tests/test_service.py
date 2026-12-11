@@ -1,8 +1,10 @@
 import json
 from pathlib import Path
 
+from app.agent.memory import CaseStore
 from app.agent.service import RunService
 from app.jobs.store import JobStore
+from tests.test_case_memory import report_fixture
 
 
 class FakeGraph:
@@ -87,6 +89,42 @@ def test_graph_with_done_event_does_not_get_duplicate(tmp_path):
     run_id = service.enqueue(job_id, "intake", {})
     service.run_once(run_id)
     assert [e["type"] for e in service.events(run_id)] == ["done"]
+
+
+def test_full_run_with_verdict_is_saved_as_case(tmp_path):
+    store = JobStore(tmp_path / "jobs.db")
+    cases = CaseStore(tmp_path / "cases.db")
+    service = RunService(
+        store,
+        checkpointer=None,
+        graphs={"full": FakeGraph([{"seq": 1, "type": "done", "stage": "full"}], report=report_fixture())},
+        output_dir=tmp_path / "jobs",
+        cases=cases,
+    )
+    job_id = store.create("{}", None)
+    run_id = service.enqueue(job_id, "full", {})
+    service.run_once(run_id)
+    cards = cases.list()
+    assert len(cards) == 1
+    assert cards[0]["case_id"] == job_id
+    assert cards[0]["verdict"]["state"] == "feasible"
+
+
+def test_internal_case_requires_explicit_sensitivity(tmp_path):
+    store = JobStore(tmp_path / "jobs.db")
+    cases = CaseStore(tmp_path / "cases.db")
+    service = RunService(
+        store,
+        checkpointer=None,
+        graphs={"full": FakeGraph([{"seq": 1, "type": "done", "stage": "full"}], report=report_fixture())},
+        output_dir=tmp_path / "jobs",
+        cases=cases,
+    )
+    job_id = store.create("{}", None)
+    run_id = service.enqueue(job_id, "full", {"sensitivity": "internal"})
+    service.run_once(run_id)
+    assert cases.list() == []
+    assert cases.list(public_only=False)[0]["sensitivity"] == "internal"
 
 
 def test_report_is_persisted_and_result_path_updated(tmp_path):

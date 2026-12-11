@@ -3,6 +3,14 @@ from __future__ import annotations
 from datetime import datetime, timezone
 
 
+def _opening_label(opening) -> str:
+    try:
+        value = float(opening)
+    except (TypeError, ValueError):
+        return "—"
+    return f"{value:g}"
+
+
 def _verdict_state(feasible) -> str:
     if feasible is True:
         return "feasible"
@@ -42,7 +50,7 @@ def build_case_card(job_id: str, report: dict) -> dict:
     return {
         "case_id": job_id,
         "job_id": job_id,
-        "title": f"DN{dn} PN{pn} {type_label} · {opening}% 开度",
+        "title": f"DN{dn} PN{pn} {type_label} · {_opening_label(opening)}% 开度",
         "dn": dn,
         "pn": pn,
         "valve_type": valve_type,
