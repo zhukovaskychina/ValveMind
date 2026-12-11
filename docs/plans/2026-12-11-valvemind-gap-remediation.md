@@ -287,7 +287,7 @@ git commit -m "feat(valvemind): wire full pipeline into the run API"
 - Produces: `validate_citations(answer: str, hits: list[dict]) -> bool`
 - 规则：回答里出现的每个 `GB/T xxx`、`§n.n`、`第 n 条` 必须能在命中元数据（standard/clause/version）中找到；否则返回 `False`。
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 ```python
 from app.agent.knowledge_rag import build_knowledge_context, validate_citations
@@ -313,9 +313,9 @@ def test_context_contains_citation_metadata():
     assert "GB/T 12234-2019" in text and "§5.3" in text and "2019" in text
 ```
 
-- [ ] **Step 2–4:** 失败 → 实现 → 通过（`python -m pytest tests/test_knowledge_rag.py -v`）。
+- [x] **Step 2–4:** 失败 → 实现 → 通过（`python -m pytest tests/test_knowledge_rag.py -v`）。
 
-- [ ] **Step 5: 提交** `feat(valvemind): add grounded knowledge context and citation checks`
+- [x] **Step 5: 提交** `feat(valvemind): add grounded knowledge context and citation checks`
 
 ---
 
@@ -332,7 +332,7 @@ def test_context_contains_citation_metadata():
 - 有命中且 LLM 不可用：返回模板答案（列条款），`grounded` 按 `validate_citations` 结果。
 - UI：聊天里先调 `/answer`，成功渲染答案 + 引用 chips；失败回退到现有 `/search` 列表。
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 ```python
 def test_answer_without_hits_says_not_found(client, monkeypatch):
@@ -343,9 +343,9 @@ def test_answer_without_hits_says_not_found(client, monkeypatch):
     assert r.json()["hits"] == []
 ```
 
-- [ ] **Step 2–4:** 失败 → 实现 → 通过；手动验证“GB/T 12234 对 WCB 热处理怎么说？”返回带 `§` 的答案，点击 chip 能看到来源。
+- [x] **Step 2–4:** 失败 → 实现 → 通过；手动验证“GB/T 12234 对 WCB 热处理怎么说？”返回带 `§` 的答案，点击 chip 能看到来源。
 
-- [ ] **Step 5: 提交** `feat(valvemind): add grounded knowledge answer endpoint`
+- [x] **Step 5: 提交** `feat(valvemind): add grounded knowledge answer endpoint`
 
 ---
 
@@ -362,7 +362,7 @@ def test_answer_without_hits_says_not_found(client, monkeypatch):
 - `build_conversation_graph(checkpointer, run_service, knowledge=None)`，新增 `retrieve_knowledge` 节点；`knowledge is None` 时回答“知识库未接入”。
 - 回答节点不得修改 `last_report`、`process`、`cfd`。
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 ```python
 def test_knowledge_question_routes_to_retrieval():
@@ -379,7 +379,7 @@ def test_knowledge_answer_does_not_change_report():
     assert state["last_report"] == before
 ```
 
-- [ ] **Step 2–5:** 失败 → 实现 → 通过 → 提交 `feat(valvemind): route knowledge questions through rag`
+- [x] **Step 2–5:** 失败 → 实现 → 通过 → 提交 `feat(valvemind): route knowledge questions through rag`
 
 ---
 
@@ -393,7 +393,7 @@ def test_knowledge_answer_does_not_change_report():
 - 复核项增加 `knowledge_refs: list[dict]`（`standard/clause/version/title/excerpt`）。
 - 只映射热处理、NDT、粗糙度三类缺失项；无命中时 `knowledge_refs=[]`，不得编造。
 
-- [ ] **Step 1–5:** 测试断言三类映射与无命中为空 → 实现 → 通过 → 提交 `feat(valvemind): attach knowledge references to review items`
+- [x] **Step 1–5:** 测试断言三类映射与无命中为空 → 实现 → 通过 → 提交 `feat(valvemind): attach knowledge references to review items`
 
 ---
 
